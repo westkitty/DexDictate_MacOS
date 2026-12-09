@@ -5555,3 +5555,33 @@ The proposed "AX -> CGEvent Cmd+V -> clipboard-restore + toast" chain already ex
 ### 25.3 Validation + remaining risk
 - swift build; swift test 366 passed/0 failures.
 - FocusedTextReader and the live wiring depend on real AX focus and a loaded model, so they are covered by build + headless-safety tests + the pure combiner unit tests; end-to-end accuracy/latency benefit should be confirmed on-device.
+
+## Section 26. Forensic Repair + Local Dictation Session Health Uplift
+
+### 26.1 Ledger Entry B-0054
+
+- **Entry ID:** B-0054
+- **Timestamp:** 2026-09-15 America/Detroit
+- **Branch / baseline:** `work/dexdictate-audio-hardening` from `fe96bfa7fd4482112c0b98ffd9bca2186287aacf`.
+- **Goal:** Close the confirmed empty-audio/browser-pause defect and add a privacy-preserving, non-authoritative Session Health layer that explains the real dictation loop without storing speech or taking control of transcription/output.
+- **Protected correction preserved:** recorder startup no longer waits for browser automation; browser media pause is bounded/fail-open; zero, sub-300 ms, invalid-rate, and non-finite capture is rejected before backend dispatch; capture failure has distinct user feedback; stale browser sessions are resumed/ignored safely.
+- **Flagship implemented — Local Dictation Session Health Center:**
+  - metadata-only per-session state for trigger acceptance, input opening, first audio, capture quality/duration, silence auto-stop, command precheck, provisional preview, final transcription, accuracy retry, route recovery/fallback, delivery disposition, and terminal remediation;
+  - no transcript text, captured audio, focused-field content, target-app identity, or microphone UID stored in the Health model;
+  - Health has no provider-selection or output-delivery authority; final transcription and existing `OutputCoordinator` remain controlling;
+  - compact collapsible menu-bar Health card plus a separate Diagnostics surface;
+  - optional local bounded persistence, corrupt-store quarantine, metadata-only export, clear-history action, and restart-safe copy of the newest saved summary;
+  - persistence remains opt-in and Restore Defaults returns it to off; pending paste verification is not persisted until its final disposition is known;
+  - imported-file transcription is isolated from live dictation-session health.
+- **Backend hardening:** one-pass sample validation + RMS assessment, explicit near-silence/capped/nonfinite quality, a thread-safe first-buffer callback using `OSAllocatedUnfairLock`, explicit browser-automation timeout state, and adversarial proof that a late script cannot resolve a checked continuation twice.
+- **Architecture cleanup during the pass:** Session Health state, reducer, presentation, store/history, Diagnostics UI, and tests were split into bounded files instead of leaving a new monolith.
+- **Count integrity:** adversarial audit retained **21 UI/UX + 21 interaction-loop + 23 backend/technical + 21 quality-of-life + 21 feature/capability improvements + WOW-01**. Each retained row maps to a distinct behavior or integration surface; tests/docs/files alone were not counted as improvements. Canonical evidence ledger: `docs/DEXDICTATE_UPLIFT_LEDGER_2026-09-15.md`.
+- **Validation:**
+  - `swift test`: **756 executed, 11 skipped, 0 failures**;
+  - `swift run VerificationRunner`: **77 checks, 0 failures**;
+  - strict SwiftLint on the new/reshaped Session Health production/test surfaces: **0 violations**;
+  - repository-wide `make lint`: still blocked by inherited absolute-path baseline behavior and historical lint debt; this pass did not represent that as a clean gate;
+  - `git diff --check`: required clean at final handoff after documentation reconciliation.
+- **Runtime proof deliberately not claimed:** installed microphone capture, live route churn/TCC, AppleScript automation against real running browsers, and human visual/accessibility acceptance. These remain separate runtime gates.
+- **Git / release state:** no stage, commit, push, install, package, release, reset, clean, or stash was performed by this pass.
+- **Next gate:** execute the installed-app microphone/route/browser/visual acceptance pass (PND-002 / UNK-002) before claiming runtime completion or permanent Git delivery.

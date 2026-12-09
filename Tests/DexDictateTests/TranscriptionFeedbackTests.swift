@@ -4,6 +4,8 @@ import XCTest
 final class TranscriptionFeedbackTests: XCTestCase {
     func testFeedbackMessagesAreDistinct() {
         XCTAssertEqual(TranscriptionFeedback.noSpeechDetected.title, "No speech detected")
+        XCTAssertEqual(TranscriptionFeedback.captureFailed(reason: "No audio").title, "Capture failed")
+        XCTAssertEqual(TranscriptionFeedback.captureFailed(reason: "No audio").detail, "No audio")
         XCTAssertEqual(TranscriptionFeedback.nothingToDelete.title, "Nothing to remove")
         XCTAssertEqual(TranscriptionFeedback.deletedPreviousHistory.title, "Previous entry removed")
         XCTAssertEqual(TranscriptionFeedback.restoredPreviousHistory.title, "Previous entry restored")
@@ -24,6 +26,7 @@ final class TranscriptionFeedbackTests: XCTestCase {
 
     func testFeedbackToneMatchesOutcome() {
         XCTAssertEqual(TranscriptionFeedback.noSpeechDetected.tone, .warning)
+        XCTAssertEqual(TranscriptionFeedback.captureFailed(reason: "No audio").tone, .warning)
         XCTAssertEqual(TranscriptionFeedback.nothingToDelete.tone, .warning)
         XCTAssertEqual(TranscriptionFeedback.deletedPreviousHistory.tone, .warning)
         XCTAssertEqual(TranscriptionFeedback.discardedCurrentUtterance.tone, .warning)

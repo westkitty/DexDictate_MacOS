@@ -373,22 +373,25 @@ The target result is a DexDictate build that preserves the selected microphone t
 
 | ID | Claim | Current state | Evidence / required proof | Recheck trigger |
 |---|---|---|---|---|
-| BASE-001 | Current source baseline | partially-verified | Mac build + 707/0/11 suite; runtime paths excluded | Source/toolchain change |
+| BASE-001 | Current source baseline | partially-verified | Mac build + 756/0/11 suite; runtime-only paths excluded | Source/toolchain change |
 | INV-001 | Preferred mic survives route churn | requested | Installed-app UID-level route-churn proof | Capture/device/recovery changes |
 | INV-003 | Route/tap lifecycle is safe | partially-verified | Focused tests pass; hostile runtime churn pending | Tap/engine/backend changes |
 | INV-005 | Live partials remain display-only | partially-verified | LivePreviewInvariantTests pass; runtime output check pending | Provider/engine/output changes |
 | INV-006 | Recognizable live text appears before release | requested | Installed microphone user-path proof | Capture/provider/UI changes |
 | INV-007 | Final path survives live failure/stale callback | partially-verified | Automated regressions pass; installed finalization pending | Provider/finalization changes |
-| INV-008 | Existing dictation behavior remains intact | partially-verified | Full suite 707/0/11; runtime-only behaviors pending | Broad engine/output changes |
+| INV-008 | Existing dictation behavior remains intact | partially-verified | Full suite 756/0/11; VerificationRunner 77/0; runtime-only behaviors pending | Broad engine/output changes |
 | BRK-001 | VerificationRunner networking check | verified/resolved | Phase 1 verifier repair: 62/0 plus negative control | Verification-policy change |
 | UNK-002 | Installed live-caption behavior | unknown | Phase 2 installed-app run | Any live-path change |
+| HEALTH-001 | Session Health Center remains metadata-only and non-authoritative | verified | Focused privacy/reducer/export tests + VerificationRunner 77/0 + full suite 756/0/11 | Health/provider/output/persistence changes |
+| HEALTH-002 | Empty/short/nonfinite capture is stopped before provider dispatch | verified | Capture validation tests + protected correction suites + full suite | Capture/resample/provider changes |
 
 ## 12. Current Change Scope and Impact Radius
 
-Current scope is **Phase 1 verifier repair only**. Allowed implementation change: `Sources/VerificationRunner/main.swift` and narrowly necessary test/support code only if the existing runner cannot express the boundary safely. Application behavior, audio capture, providers, UI, dependencies, installed app, TCC, preferences, and audio routes remain untouched. After a clean verification baseline, Phase 2 owns live-transcription instrumentation and installed microphone proof on the existing AVAudioEngine path. AUHAL remains deferred.
+The **2026-09-15 automated forensic-repair and project-uplift source pass is complete**. Its bounded impact radius is the protected empty-audio/browser-pause correction, metadata-only Dictation Session Health observation/persistence/presentation, related Diagnostics surfaces, and regression/verification support. Provider authority, output authority, permission ordering, package dependencies, install/release state, and macOS system defaults were not transferred or replaced. Automated evidence is clean (756 tests / 0 failures / 11 skipped; VerificationRunner 77/0), but installed microphone capture, live route churn/TCC behavior, real-browser automation, and human visual/accessibility acceptance remain unverified. PND-002 therefore remains the next runtime gate on the existing AVAudioEngine path; AUHAL remains deferred.
 
 ## 13. Compact Revision Log
 
 - **Revision 1 — 2026-08-27:** Initialized audio-hardening control state from GitHub baseline evidence.
 - **Revision 2 — 2026-08-27:** Recorded Phase 0 Mac evidence: build PASS; full suite 707 passed / 11 skipped / 0 failed; focused regressions PASS. Classified the sole VerificationRunner failure as a stale blanket network-source assertion because intentional bounded network features now exist. Installed-app/live-microphone/route-churn state remains unverified.
 - **Revision 3 — 2026-08-27:** Phase 1 repaired the verifier's exact approved networking boundary; VerificationRunner passed 62/0, the negative control rejected an unapproved token, and the full suite passed 707/0/11. BRK-001 resolved, PND-001 completed, and Phase 2 installed live-transcription proof remains the next active task.
+- **Revision 4 — 2026-09-15:** Completed the bounded empty-audio correction plus Local Dictation Session Health Center uplift. Count audit retained 21 UI/UX, 21 interaction-loop, 23 backend/technical, 21 quality-of-life, and 21 capability improvements plus WOW-01. Full suite passed 756/0/11; VerificationRunner passed 77/0; new/reshaped Health Center files passed strict SwiftLint with 0 violations. Repository-wide `make lint` remains blocked by inherited baseline/path debt. Installed microphone, route-churn/TCC, real-browser automation, and human visual/accessibility acceptance remain unverified; PND-002 and UNK-002 remain open. No stage/commit/push/install/release occurred.

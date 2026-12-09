@@ -16,7 +16,7 @@ struct DiagnosticsPage: View {
     @ObservedObject var scanner: AudioDeviceScanner
     @ObservedObject private var smartCleanupSettings = SmartCleanupSettings.shared
     @ObservedObject private var smartCleanupCoordinator = SmartCleanupCoordinator.shared
-    private let engine = TranscriptionEngine.shared
+    @ObservedObject private var engine = TranscriptionEngine.shared
     private let coreAudioResetService = CoreAudioResetService()
 
     @State private var isResettingCoreAudio = false
@@ -70,6 +70,10 @@ struct DiagnosticsPage: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                Divider()
+
+                SessionHealthDiagnosticsSection()
 
                 Divider()
 

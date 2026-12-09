@@ -9,6 +9,7 @@ public enum TranscriptionFeedbackTone: Equatable {
 public enum TranscriptionFeedback: Equatable {
     case idle
     case noSpeechDetected
+    case captureFailed(reason: String)
     case nothingToDelete
     case deletedPreviousHistory
     case restoredPreviousHistory
@@ -28,6 +29,8 @@ public enum TranscriptionFeedback: Equatable {
             return ""
         case .noSpeechDetected:
             return "No speech detected"
+        case .captureFailed:
+            return "Capture failed"
         case .nothingToDelete:
             return "Nothing to remove"
         case .deletedPreviousHistory:
@@ -64,6 +67,8 @@ public enum TranscriptionFeedback: Equatable {
             return ""
         case .noSpeechDetected:
             return "DexDictate finished listening, but Whisper returned no usable text."
+        case .captureFailed(let reason):
+            return reason
         case .nothingToDelete:
             return "The destructive voice command was heard, but there was no history entry available to remove."
         case .deletedPreviousHistory:
@@ -105,7 +110,7 @@ public enum TranscriptionFeedback: Equatable {
         switch self {
         case .idle:
             return "circle"
-        case .noSpeechDetected:
+        case .noSpeechDetected, .captureFailed:
             return "waveform.badge.xmark"
         case .nothingToDelete:
             return "exclamationmark.arrow.trianglehead.counterclockwise"
@@ -132,7 +137,7 @@ public enum TranscriptionFeedback: Equatable {
         switch self {
         case .idle:
             return .neutral
-        case .noSpeechDetected, .nothingToDelete, .deletedPreviousHistory, .discardedCurrentUtterance,
+        case .noSpeechDetected, .captureFailed, .nothingToDelete, .deletedPreviousHistory, .discardedCurrentUtterance,
              .deliveryBlocked, .deliveryFailed, .dictationUndoUnavailable:
             return .warning
         case .restoredPreviousHistory, .savedToHistory, .copiedOnlySensitiveContext,

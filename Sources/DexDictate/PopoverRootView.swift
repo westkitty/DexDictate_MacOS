@@ -125,6 +125,7 @@ struct PopoverRootView: View {
                     } else {
                         PopoverHeroView(engine: engine, settings: settings, livePreviewController: livePreviewController, watermarkImage: cachedWatermarkImage)
                         compactControlsRow
+                        DictationSessionHealthCard(engine: engine)
                         if engine.state == .listening {
                             DexTranscriptCard(transcript: liveTranscriptState)
                                 .padding(.horizontal)
