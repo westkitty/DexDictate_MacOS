@@ -256,9 +256,17 @@ public protocol OutputCoordinating {
         targetApplication: OutputTargetApplication?,
         completion: @escaping (OutputDeliveryDecision) -> Void
     ) -> OutputDeliveryDecision
+
+    /// Withdraws any delivery that has been scheduled but not yet dispatched to the target
+    /// application (e.g. a synthetic paste still waiting for activation). Already-dispatched
+    /// insertions cannot be recalled. Called by `TranscriptionEngine.stopSystem()`.
+    func cancelPendingDeliveries()
 }
 
 public extension OutputCoordinating {
+    /// Default for coordinators with no deferred dispatch (and for test doubles).
+    func cancelPendingDeliveries() {}
+
     func deliver(
         text: String,
         autoPaste: Bool,

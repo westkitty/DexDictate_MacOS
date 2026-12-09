@@ -403,7 +403,10 @@ struct PopoverRootView: View {
         let isClipboardFallback: Bool
         if case .copiedOnlySensitiveContext = feedback { isClipboardFallback = true } else { isClipboardFallback = false }
         let isFailure: Bool
-        if case .noSpeechDetected = feedback { isFailure = true } else { isFailure = false }
+        switch feedback {
+        case .noSpeechDetected, .transcriptionFailed: isFailure = true
+        default: isFailure = false
+        }
         return OutputDisplayState(
             autoPaste: settings.autoPaste,
             safeMode: settings.safeModeEnabled,
