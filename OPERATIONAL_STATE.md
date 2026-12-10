@@ -277,7 +277,7 @@ The target result is a DexDictate build that preserves the selected microphone t
   "title": "Cloud stabilization candidate (branch claude/dexdictate-cloud-stabilization-dojtn4, draft PR #8)",
   "state": "implemented-unverified",
   "capability": "Accepted-recording session identity; request-scoped exactly-once Whisper outcomes with safe native drain; Stop invalidates inference, imports, retries, pending paste and delivery verification; essential services (HUD, Live Preview, runtime flags, vocabulary, history persistence, settings observers) bootstrap at launch and onboarding completion without the popover; live-preview kill switch resets per session and selected-vs-active provider diagnostics; build/package separated from install; portable SwiftLint baseline.",
-  "evidence": "docs/CLOUD_STABILIZATION_HANDOFF.md. macOS CI build-and-test success on 39c111e and c2d7dbb; later SHAs as recorded in the handoff.",
+  "evidence": "docs/CLOUD_STABILIZATION_HANDOFF.md. macOS CI run 48451945825 on 026a5cb: lint success and build-and-test success (781 tests, 11 skipped, 0 failures). All 11 skips are live-streaming provider tests needing models/permissions absent in CI.",
   "missing_evidence": "MacBook installed-app physical acceptance (handoff section 'Physical acceptance procedure'); matched-hardware measurements.",
   "recheck_trigger": "Any change on the stabilization branch or before merge to main"
 }

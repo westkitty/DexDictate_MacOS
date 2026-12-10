@@ -8,7 +8,7 @@ microphone, no macOS UI). GitHub Actions `macos-latest` is the only compiler/tes
 | Gate | Status | Basis |
 |---|---|---|
 | CLOUD IMPLEMENTATION COMPLETE | **Yes, for the scope below** | Phases 1–9 and 11 implemented; Phase 10 has a procedure only (see "Measurements") |
-| MACOS CI VERIFIED | **See "CI evidence"** | Only the exact SHAs listed there count |
+| MACOS CI VERIFIED | **Yes, on `026a5cb`** | lint + build-and-test success, run 48451945825; 781 tests, 11 skipped, 0 failures |
 | MACBOOK RUNTIME VERIFIED | **No** | Nothing was installed or run on the MacBook |
 | PRODUCTION READY | **No** | Requires MacBook runtime acceptance first |
 
@@ -34,7 +34,11 @@ Stabilization commits (oldest first):
    `docs/audio_hardening/PHASE_2A_CODEX_LIVE_PATH_OBSERVABILITY.md`).
 2. `c2d7dbb2c531d911f14a0635c7d9ef3812526f0e`: Phases 2–4, 6: session ownership, Whisper request ownership, Stop.
 3. `72eeba3cfb5743fdc457be811281863cf15bb86e`: Phases 5, 7, 8, 11: cold start, caption recovery, packaging/lint.
-4. Later commits on the branch: release-validation metadata checks and documentation (this file).
+4. `b8ab3f5`: removed the four lint violations introduced by this campaign; release validation checks all four privacy keys. (Contained a compile error, fixed in 7.)
+5. `03cdd3b`: Bible Section 27 and OPERATIONAL_STATE revision 5.
+6. `7ab486d`: SwiftLint baseline refresh (see "Lint baseline").
+7. `026a5cb`: compile fix (misplaced `@discardableResult`). **First CI-verified candidate.**
+8. Later: documentation only (this file's CI evidence).
 
 ## Root causes confirmed in source (old findings verified)
 
@@ -125,10 +129,36 @@ matches `VERSION`. `build.sh` checks VERSION/plist drift before building. Signin
 |---|---|---|---|
 | `39c111e` | 48391330024 | cancelled: no runner assigned in 15 min, 0 steps (infrastructure) | **success** |
 | `c2d7dbb` | 48394045041 | cancelled: no runner assigned in 15 min, 0 steps (infrastructure) | **success** |
-| `72eeba3` | 48450954109 | _pending at time of writing (updated below)_ | _pending_ |
+| `72eeba3` | 48450954109 | failure: stale baseline counts (see below) | **success**: 781 tests, 11 skipped, 0 failures |
+| `b8ab3f5` | 48451489280 | failure: stale baseline counts | failure: my compile error (`@discardableResult` on a struct) |
+| `03cdd3b` | 48451653772 | failure: same as b8ab3f5 | failure: same compile error |
+| `7ab486d` | 48451681727 | **success** | failure: same compile error |
+| **`026a5cb`** | **48451945825** | **success** (strict lint, gate test, portable lint from a path with a space, packaging safety test) | **success**: 781 tests, 11 skipped, 0 failures |
 
-CI-verified means a `success` conclusion on that exact SHA. Tests that call `XCTSkip` (for example when
-a streaming provider is genuinely available, or the model is missing) are not passes.
+All 26 tests added by this campaign passed on `026a5cb`; none were skipped. That includes the real
+`tiny.en` request issued during warm-up.
+
+**Skipped is not passed.** All 11 skips are live-streaming provider tests that need models or
+permissions CI does not have: `LiveStreamingStatusVocabularyTests` (3), `NemotronDirectManagerDiagnosticTests`
+(2), `NemotronRealAudioPartialPipelineTests` (3), and `TranscriptionProviderRegistryAutoLoadTests` (3).
+**CI therefore exercises none of the real live-caption provider path.** Run these on the MacBook, where
+the models are installed:
+
+```bash
+swift test --filter 'LiveStreamingStatusVocabularyTests|NemotronDirectManagerDiagnosticTests|NemotronRealAudioPartialPipelineTests|TranscriptionProviderRegistryAutoLoadTests'
+```
+
+### Lint baseline
+
+`main` (`7cb7392`) lint was already failing. SwiftLint baseline matching includes the `reason` text,
+which embeds counts ("currently spans N lines"), so any edit to a file with baselined debt un-suppresses
+it. In addition, debt added on `main` by `6c2e227` was never baselined. `7ab486d` applied the repo's
+precedent (`0c47bbb`):
+- 25 entries refreshed: same file, rule and declaration text, only the count changed.
+- 5 entries added for three test files unchanged since `main`.
+- **0** violations introduced by this campaign were baselined. They were fixed in code (`b8ab3f5`).
+
+`026a5cb` adjusted two WhisperService counts by one line for the compile fix.
 
 ## Remaining defects and risks
 
