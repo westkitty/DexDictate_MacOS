@@ -380,11 +380,13 @@ public class WhisperService: ObservableObject {
         // 0.5 s of silence at Whisper's required 16 kHz rate.
         let silenceFrames = [Float](repeating: 0, count: 8000)
         enqueue(
-            frames: silenceFrames,
-            mode: .liveDictation,
-            decodeProfile: loadedDecodeProfile,
-            initialPrompt: nil,
-            isWarmup: true,
+            RequestSpec(
+                frames: silenceFrames,
+                mode: .liveDictation,
+                decodeProfile: loadedDecodeProfile,
+                initialPrompt: nil,
+                isWarmup: true
+            ),
             completion: { outcome in
                 Safety.log("Whisper warm-up complete (\(WhisperService.outcomeSummary(outcome)))", category: .transcription)
             }
@@ -429,11 +431,13 @@ public class WhisperService: ObservableObject {
             return nil
         }
         return enqueue(
-            frames: audioFrames,
-            mode: mode,
-            decodeProfile: decodeProfile ?? loadedDecodeProfile,
-            initialPrompt: currentInitialPrompt,
-            isWarmup: false,
+            RequestSpec(
+                frames: audioFrames,
+                mode: mode,
+                decodeProfile: decodeProfile ?? loadedDecodeProfile,
+                initialPrompt: currentInitialPrompt,
+                isWarmup: false
+            ),
             completion: completion
         )
     }
@@ -505,22 +509,28 @@ public class WhisperService: ObservableObject {
     // MARK: - Request queue
 
     @discardableResult
+    /// Immutable inputs of one request, snapshotted at submit time.
+    private struct RequestSpec {
+        let frames: [Float]
+        let mode: WhisperTranscriptionMode
+        let decodeProfile: ExperimentFlags.DecodeProfile
+        let initialPrompt: String?
+        let isWarmup: Bool
+    }
+
+    @discardableResult
     private func enqueue(
-        frames: [Float],
-        mode: WhisperTranscriptionMode,
-        decodeProfile: ExperimentFlags.DecodeProfile,
-        initialPrompt: String?,
-        isWarmup: Bool,
+        _ spec: RequestSpec,
         completion: @escaping @MainActor (WhisperRequestOutcome) -> Void
     ) -> WhisperRequestID {
         nextRequestNumber &+= 1
         let request = PendingRequest(
             id: WhisperRequestID(rawValue: nextRequestNumber),
-            frames: frames,
-            mode: mode,
-            decodeProfile: decodeProfile,
-            initialPrompt: initialPrompt,
-            isWarmup: isWarmup,
+            frames: spec.frames,
+            mode: spec.mode,
+            decodeProfile: spec.decodeProfile,
+            initialPrompt: spec.initialPrompt,
+            isWarmup: spec.isWarmup,
             completion: completion
         )
         queuedRequests.append(request)
@@ -593,7 +603,6 @@ public class WhisperService: ObservableObject {
             isTranscribing = busy
         }
     }
-
 
     /// Metadata-only description; never includes transcript text.
     static func outcomeSummary(_ outcome: WhisperRequestOutcome) -> String {

@@ -10,6 +10,8 @@ final class RecordingOutputCoordinator: OutputCoordinating {
     var synchronousDecision = OutputDeliveryDecision(delivery: .savedOnly)
     private(set) var storedCompletions: [(OutputDeliveryDecision) -> Void] = []
 
+    // Shape is fixed by the OutputCoordinating requirement (same exception as the protocol).
+    // swiftlint:disable:next function_parameter_count
     func deliver(
         text: String,
         autoPaste: Bool,

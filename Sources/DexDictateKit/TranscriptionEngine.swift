@@ -1197,41 +1197,17 @@ public final class TranscriptionEngine: ObservableObject {
         // Capture session token before leaving the main actor so we can detect stale
         // sessions if the user starts a new recording while the worker is still running.
         let sessionId = activeWorkToken
-        let capturedRawCount = rawSamples.count
-
-        // Snapshot the flags this worker needs on the main actor before dispatching.
-        // ExperimentFlags' properties are plain `static var`s written from the main actor
-        // (ExperimentFlags.applyRuntimeSettings, on a settings change) with no
-        // synchronization — reading them directly from the detached task below would be a
-        // genuine data race the moment a settings change lands mid-transcription.
-        let enableSilenceTrim = ExperimentFlags.enableSilenceTrim
-        let enableTrailingTrim = ExperimentFlags.enableTrailingTrim
-        let trailingTrimMinimumSilenceMs = ExperimentFlags.trailingTrimMinimumSilenceMs
-        let trailingTrimPadMs = ExperimentFlags.trailingTrimPadMs
+        // Snapshot ExperimentFlags on the main actor (plain unsynchronized statics).
+        let trimSettings = CapturedAudioTrimSettings.current()
 
         // 2. Move silence trimming and resampling off the main actor — these are
         //    CPU-heavy operations (10–50 ms) that don't need the main thread.
         Task.detached(priority: .userInitiated) { [weak self] in
-            // ── Heavy work (off main actor) ──────────────────────────────────────
-            var samplesToProcess = rawSamples
-            if enableSilenceTrim {
-                samplesToProcess = AudioResampler.trimSilenceFast(samplesToProcess, sampleRate: sourceSampleRate)
-                if samplesToProcess.count != capturedRawCount {
-                    let pct = Int((1.0 - Double(samplesToProcess.count) / Double(capturedRawCount)) * 100)
-                    Safety.log("Silence trim: \(capturedRawCount) → \(samplesToProcess.count) samples (\(pct)% removed)")
-                }
-            }
-            if enableTrailingTrim {
-                samplesToProcess = AudioResampler.trimTrailingSilenceCalibrated(
-                    samplesToProcess,
-                    sampleRate: sourceSampleRate,
-                    minimumSilenceMs: trailingTrimMinimumSilenceMs,
-                    padMs: trailingTrimPadMs
-                )
-            }
-            let trimSamples = samplesToProcess.count
-
-            let whisperSamples = AudioResampler.resampleToWhisper(samplesToProcess, fromRate: sourceSampleRate)
+            let (whisperSamples, trimSamples) = Self.trimAndResample(
+                rawSamples,
+                sourceSampleRate: sourceSampleRate,
+                settings: trimSettings
+            )
             let tResampleDone = Date()
 
             // ── Return to main actor ─────────────────────────────────────────────
@@ -1252,6 +1228,35 @@ public final class TranscriptionEngine: ObservableObject {
                 self.dispatchCommittedTranscription(samples: whisperSamples, sessionId: sessionId)
             }
         }
+    }
+
+    /// Off-main-actor half of `stopListening()`: optional (disabled) leading trim,
+    /// calibrated trailing trim, then resampling to Whisper's 16 kHz. Pure function of
+    /// its inputs. Returns the resampled samples and the post-trim sample count.
+    nonisolated static func trimAndResample(
+        _ rawSamples: [Float],
+        sourceSampleRate: Double,
+        settings: CapturedAudioTrimSettings
+    ) -> (whisperSamples: [Float], trimSamples: Int) {
+        let capturedRawCount = rawSamples.count
+        var samplesToProcess = rawSamples
+        if settings.enableSilenceTrim {
+            samplesToProcess = AudioResampler.trimSilenceFast(samplesToProcess, sampleRate: sourceSampleRate)
+            if samplesToProcess.count != capturedRawCount {
+                let pct = Int((1.0 - Double(samplesToProcess.count) / Double(capturedRawCount)) * 100)
+                Safety.log("Silence trim: \(capturedRawCount) → \(samplesToProcess.count) samples (\(pct)% removed)")
+            }
+        }
+        if settings.enableTrailingTrim {
+            samplesToProcess = AudioResampler.trimTrailingSilenceCalibrated(
+                samplesToProcess,
+                sampleRate: sourceSampleRate,
+                minimumSilenceMs: settings.trailingTrimMinimumSilenceMs,
+                padMs: settings.trailingTrimPadMs
+            )
+        }
+        let trimSamples = samplesToProcess.count
+        return (AudioResampler.resampleToWhisper(samplesToProcess, fromRate: sourceSampleRate), trimSamples)
     }
 
     /// Duration under which a recording is eligible for Command Mode's Moonshine
@@ -2187,5 +2192,25 @@ final class LivePreviewBufferCounter: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return count
+    }
+}
+
+/// Main-actor snapshot of the trim flags a detached stop worker needs. `ExperimentFlags`
+/// properties are plain `static var`s written from the main actor with no synchronization,
+/// so reading them from the detached task would race a settings change mid-transcription.
+struct CapturedAudioTrimSettings: Sendable {
+    let enableSilenceTrim: Bool
+    let enableTrailingTrim: Bool
+    let trailingTrimMinimumSilenceMs: Int
+    let trailingTrimPadMs: Int
+
+    @MainActor
+    static func current() -> CapturedAudioTrimSettings {
+        CapturedAudioTrimSettings(
+            enableSilenceTrim: ExperimentFlags.enableSilenceTrim,
+            enableTrailingTrim: ExperimentFlags.enableTrailingTrim,
+            trailingTrimMinimumSilenceMs: ExperimentFlags.trailingTrimMinimumSilenceMs,
+            trailingTrimPadMs: ExperimentFlags.trailingTrimPadMs
+        )
     }
 }
