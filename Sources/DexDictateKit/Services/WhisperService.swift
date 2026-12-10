@@ -508,7 +508,6 @@ public class WhisperService: ObservableObject {
 
     // MARK: - Request queue
 
-    @discardableResult
     /// Immutable inputs of one request, snapshotted at submit time.
     private struct RequestSpec {
         let frames: [Float]
