@@ -7,8 +7,8 @@
   "project_name": "DexDictate macOS",
   "project_root": ".",
   "artifact_path": "",
-  "state_revision": 3,
-  "last_updated": "2026-08-27T11:44:24Z",
+  "state_revision": 5,
+  "last_updated": "2026-12-10T02:30:00Z",
   "current_baseline": {
     "identity": "work branch cba14314e443f9ddc33c601a988f3a78233c0c7a / application source equivalent to origin/main 7cb739208ea11af6e20beccd9907affbe4500444",
     "state": "partially-verified",
@@ -271,6 +271,22 @@ The target result is a DexDictate build that preserves the selected microphone t
 - **Missing evidence:** Installed microphone → visible live-caption proof.
 <!-- /operational-state:entry -->
 
+<!-- operational-state:entry
+{
+  "id": "UNV-002",
+  "title": "Cloud stabilization candidate (branch claude/dexdictate-cloud-stabilization-dojtn4, draft PR #8)",
+  "state": "implemented-unverified",
+  "capability": "Accepted-recording session identity; request-scoped exactly-once Whisper outcomes with safe native drain; Stop invalidates inference, imports, retries, pending paste and delivery verification; essential services (HUD, Live Preview, runtime flags, vocabulary, history persistence, settings observers) bootstrap at launch and onboarding completion without the popover; live-preview kill switch resets per session and selected-vs-active provider diagnostics; build/package separated from install; portable SwiftLint baseline.",
+  "evidence": "docs/CLOUD_STABILIZATION_HANDOFF.md. macOS CI build-and-test success on 39c111e and c2d7dbb; later SHAs as recorded in the handoff.",
+  "missing_evidence": "MacBook installed-app physical acceptance (handoff section 'Physical acceptance procedure'); matched-hardware measurements.",
+  "recheck_trigger": "Any change on the stabilization branch or before merge to main"
+}
+-->
+### UNV-002 — Cloud stabilization candidate
+- **State:** `implemented-unverified` (cloud implementation complete; MacBook runtime not verified; not production ready)
+- **Missing evidence:** physical acceptance on the MacBook. Live captions are **not** claimed fixed.
+<!-- /operational-state:entry -->
+
 ## 8. Unknown or Evidence-Stale State
 
 <!-- operational-state:entry
@@ -394,4 +410,5 @@ The **2026-09-15 automated forensic-repair and project-uplift source pass is com
 - **Revision 1 — 2026-08-27:** Initialized audio-hardening control state from GitHub baseline evidence.
 - **Revision 2 — 2026-08-27:** Recorded Phase 0 Mac evidence: build PASS; full suite 707 passed / 11 skipped / 0 failed; focused regressions PASS. Classified the sole VerificationRunner failure as a stale blanket network-source assertion because intentional bounded network features now exist. Installed-app/live-microphone/route-churn state remains unverified.
 - **Revision 3 — 2026-08-27:** Phase 1 repaired the verifier's exact approved networking boundary; VerificationRunner passed 62/0, the negative control rejected an unapproved token, and the full suite passed 707/0/11. BRK-001 resolved, PND-001 completed, and Phase 2 installed live-transcription proof remains the next active task.
+- **Revision 5 — 2026-12-10:** Cloud stabilization campaign on `claude/dexdictate-cloud-stabilization-dojtn4` (draft PR #8) from checkpoint `161aa38`, with `work/dexdictate-audio-hardening` `1fb52e4` merged non-destructively. Confirmed and repaired: trigger-during-transcription session orphaning, warm-up/real request collision (busy→silence), duplicate cancel completion, params/prompt lifetime hazard, Stop not cancelling paste/verification, popover-only bootstrap of HUD/Live Preview/runtime flags/history persistence/observers, sticky live-preview kill switch, onboarding completion not starting the engine, packaging that installed and deleted historical releases, non-portable lint baseline. Discovered `main` lint already red (stale count-bearing baseline reasons plus unbaselined debt from 6c2e227). Added UNV-002. MacBook runtime and live-caption visibility remain unverified (UNK-002, PND-002 still open). Nothing was installed, merged, released or deleted.
 - **Revision 4 — 2026-09-15:** Completed the bounded empty-audio correction plus Local Dictation Session Health Center uplift. Count audit retained 21 UI/UX, 21 interaction-loop, 23 backend/technical, 21 quality-of-life, and 21 capability improvements plus WOW-01. Full suite passed 756/0/11; VerificationRunner passed 77/0; new/reshaped Health Center files passed strict SwiftLint with 0 violations. Repository-wide `make lint` remains blocked by inherited baseline/path debt. Installed microphone, route-churn/TCC, real-browser automation, and human visual/accessibility acceptance remain unverified; PND-002 and UNK-002 remain open. No stage/commit/push/install/release occurred.

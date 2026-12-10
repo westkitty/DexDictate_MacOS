@@ -5585,3 +5585,34 @@ The proposed "AX -> CGEvent Cmd+V -> clipboard-restore + toast" chain already ex
 - **Runtime proof deliberately not claimed:** installed microphone capture, live route churn/TCC, AppleScript automation against real running browsers, and human visual/accessibility acceptance. These remain separate runtime gates.
 - **Git / release state:** no stage, commit, push, install, package, release, reset, clean, or stash was performed by this pass.
 - **Next gate:** execute the installed-app microphone/route/browser/visual acceptance pass (PND-002 / UNK-002) before claiming runtime completion or permanent Git delivery.
+
+## Section 27. Cloud Stabilization Campaign (2026-12-09 / 2026-12-10)
+
+Branch `claude/dexdictate-cloud-stabilization-dojtn4` (draft PR #8 → `main`, not merged), based on
+MacBook checkpoint `161aa38` with `work/dexdictate-audio-hardening` `1fb52e4` merged. Full evidence,
+gates, rollback and acceptance procedure: `docs/CLOUD_STABILIZATION_HANDOFF.md`.
+
+### 27.1 Design decisions recorded
+- **Work token, not session ID, is the ownership authority.** `TranscriptionEngine.activeWorkToken` is
+  minted when a recording is accepted (or an import or manual retry starts) and retired by Stop. Every
+  async continuation checks `isCurrentWork(_:)`. Trigger presses during transcription only record
+  pending intent.
+- **Whisper requests are values with exactly-once outcomes.** `WhisperRequestOutcome` distinguishes
+  transcribed, busy, failed, cancelled and model-unavailable. Busy and failed are never treated as
+  silence. Requests are serialized because native `whisper_full` cannot be interrupted. Cancellation
+  delivers `.cancelled` immediately and lets native work drain. Params and prompt are allocated per
+  request.
+- **App-lifetime runtime.** `AppRuntime` (app target) owns controllers essential to runtime behavior
+  and bootstraps them idempotently at launch and onboarding completion. The popover is no longer a
+  prerequisite for captions, HUD, runtime flags, history persistence or settings observers.
+- **Leading silence trim stays disconnected** (onset clipping). The setting's copy says it has no effect.
+- **Packaging never installs implicitly and never deletes history.** `./build.sh --release` packages
+  only; install requires `--install`, `--user` or `--system`.
+- **Lint baseline counts are part of matching.** Shifted debt entries are refreshed (precedent
+  0c47bbb); new violations are fixed in code, never baselined.
+
+### 27.2 Not claimed
+MacBook runtime behavior, live words visible during speech, latency/accuracy/CPU/memory on matched
+hardware. See handoff "Remaining defects", including the pre-existing Nemotron tap-thread isolation
+risk.
+
