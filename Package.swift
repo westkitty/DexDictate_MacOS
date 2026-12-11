@@ -63,6 +63,16 @@ let package = Package(
                 .product(name: "FluidAudio", package: "FluidAudio")
             ]
         ),
+        // Runs the CI-skipped live-provider checks without XCTest, for Macs that have
+        // Command Line Tools only. Developer tool; never bundled into the app.
+        .executableTarget(
+            name: "LiveProviderProbe",
+            dependencies: [
+                "DexDictateKit",
+                .product(name: "FluidAudio", package: "FluidAudio")
+            ],
+            path: "Sources/LiveProviderProbe"
+        ),
         .executableTarget(
             name: "VerificationRunner",
             dependencies: ["DexDictateKit"],

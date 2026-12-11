@@ -261,6 +261,15 @@ None of the 11 tests uses images. Such a build lacks the app's images and must n
 build or install the app; with the variable unset the manifest is unchanged. `build.sh` (the app
 build) still needs full Xcode.
 
+Second attempt (`b1c54f8`, 2026-12-11): the library, app and dependencies compiled with Command
+Line Tools, but the test target failed: `unable to resolve module dependency: 'XCTest'` (this
+CLT install ships no XCTest). Zero tests executed. Added `LiveProviderProbe`, a developer-only
+executable target that performs the same checks as those XCTest cases without XCTest, using
+only installed models, no downloads and no permission requests, printing lengths and
+keyword-match flags rather than recognized text. On a CLT-only Mac the runner script now runs
+it via `swift run LiveProviderProbe`. Probe results are equivalent checks, not the XCTest suite
+itself; the XCTest versions still run only where XCTest exists (CI, or a Mac with Xcode).
+
 
 **Scripted:** `scripts/macbook_backup.sh --dry-run` first (shows sizes and checks free space), then
 `scripts/macbook_backup.sh`. It only copies into `~/DexDictate-backup-<timestamp>`: the app with its

@@ -46,6 +46,19 @@ SWIFT_TEST_FLAGS=()
 
 set +e
 echo "asset catalog skipped: ${DEXDICTATE_SKIP_ASSET_CATALOG:-0}" | tee -a "$LOG"
+if [ "${DEXDICTATE_SKIP_ASSET_CATALOG:-}" = "1" ]; then
+    # Command Line Tools ship no XCTest, so run the same checks as a plain executable.
+    echo "No XCTest available: running LiveProviderProbe (same checks, no XCTest)." | tee -a "$LOG"
+    swift run --manifest-cache none LiveProviderProbe 2>&1 | tee -a "$LOG"
+    status=${PIPESTATUS[0]}
+    echo "" | tee -a "$LOG"
+    echo "== Per-check outcome" | tee -a "$LOG"
+    grep -E "^(PASS|FAIL|SKIP)  |^      |^== LiveProviderProbe" "$LOG" | tee "$OUT_DIR/summary.txt" \
+        || echo "(no results: the build or run failed, see log)"
+    echo ""
+    echo "Full log: $LOG"
+    exit "$status"
+fi
 swift test ${SWIFT_TEST_FLAGS[@]+"${SWIFT_TEST_FLAGS[@]}"} --filter "$FILTER" 2>&1 | tee -a "$LOG"
 status=${PIPESTATUS[0]}
 set -e
