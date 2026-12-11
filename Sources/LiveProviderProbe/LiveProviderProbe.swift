@@ -51,7 +51,7 @@ private final class Report {
     }
 }
 
-private enum Fixtures {
+enum Fixtures {
     static let sampleURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         .appendingPathComponent("sample_corpus/sample.wav")
 
