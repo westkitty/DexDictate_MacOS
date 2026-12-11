@@ -270,6 +270,39 @@ keyword-match flags rather than recognized text. On a CLT-only Mac the runner sc
 it via `swift run LiveProviderProbe`. Probe results are equivalent checks, not the XCTest suite
 itself; the XCTest versions still run only where XCTest exists (CI, or a Mac with Xcode).
 
+### Recorded result: LiveProviderProbe on the MacBook, 2026-12-11 (commit `62df86b`)
+
+MacBook Air M1, 8 GB, macOS 27.2.1, Command Line Tools only. **10 passed, 0 failed, 0 skipped.**
+
+| Check | Result | Detail (no recognized text logged) |
+|---|---|---|
+| NemotronDirectManager.oneShotProcessOnRealAudio | PASS | 137 chars, expected words present |
+| NemotronDirectManager.chunkedAppendAtTapBufferSize | PASS | 94 × 4096-frame buffers; partial 118 chars, final 137 chars, expected words present |
+| NemotronProvider.emitsRecognizablePartialForRealAudio | PASS | first partial 35 chars, expected words present |
+| NemotronProvider.secondSessionAfterStopAlsoProducesPartials | PASS | |
+| NemotronProvider.startThrowsWhenModelNotLoaded | PASS | |
+| NemotronProvider.zeroFrameBufferIsSafe | PASS | |
+| Registry.installedNemotronAutoLoads+statusReadyNemotron | PASS | status "Ready — Nemotron" |
+| Registry.nemotronNotLoadedWhenLiveTranscriptionOff | PASS | |
+| Registry.installedParakeetAutoLoads | PASS | |
+| Status.installedButNotLoadedFallsBackToSpeechPermissionRequired | PASS | |
+
+What this establishes: with the real installed models and real recorded speech fed through the
+app's own Nemotron provider in production call order, partial captions are produced, contain the
+expected words, survive stop/restart, and the provider registry auto-loads installed models.
+What it does **not** establish: that captions appear on screen while speaking into the installed
+app (microphone tap, HUD/preview display, permissions). That remains the physical acceptance step.
+
+**Measurement finding (not fixed): Nemotron model load is very slow on this Mac.** Each of the
+five Nemotron loads in the run took, from "Loading Nemotron CoreML models" to "loaded
+successfully": 8m09s, 7m34s, 5m36s, 2m32s, 7m30s. Parakeet's encoder compiled in 52s the first
+time and ~0.1s afterwards (compiled model cached); Nemotron showed no such caching between loads.
+In the app this means that after each launch live captions are unavailable for minutes while the
+model loads, and dictations in that window get final text only. Cause not yet diagnosed (candidates:
+CoreML recompilation of the Nemotron package on every load, or memory pressure on an 8 GB machine).
+This is a likely contributor to "live transcription doesn't work" reports and should be measured in
+the installed app before any fix is attempted.
+
 
 **Scripted:** `scripts/macbook_backup.sh --dry-run` first (shows sizes and checks free space), then
 `scripts/macbook_backup.sh`. It only copies into `~/DexDictate-backup-<timestamp>`: the app with its
