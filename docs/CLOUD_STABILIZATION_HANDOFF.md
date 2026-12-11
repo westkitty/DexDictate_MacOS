@@ -303,6 +303,25 @@ CoreML recompilation of the Nemotron package on every load, or memory pressure o
 This is a likely contributor to "live transcription doesn't work" reports and should be measured in
 the installed app before any fix is attempted.
 
+**Source reading (FluidAudio 0.15.4, revision `b9d4372`).** Nemotron already ships precompiled
+`.mlmodelc` bundles; FluidAudio does no `.mlpackage` compilation for it. `loadModels(from:)` calls
+`MLModel.load` four or five times (preprocessor, int8 encoder, decoder, joint, fused decoder_joint)
+with `computeUnits = .cpuAndNeuralEngine`. The whole gap in the log sits inside those calls, so the
+time is spent in Core ML / the Neural Engine compiler preparing the models for this device, not in
+FluidAudio or DexDictate code. In the app, `TranscriptionProviderRegistry` creates one provider and
+`downloadModelsIfNeeded()` returns early once loaded, so the app loads Nemotron once per launch (the
+probe loaded it five times by design). Which model and which compute unit are slow is not yet known.
+
+**Next measurement (diagnostic only, changes no app code):**
+`DEXDICTATE_SKIP_ASSET_CATALOG=1 swift run --manifest-cache none LiveProviderProbe --nemotron-load-timing`
+loads each Nemotron `.mlmodelc` on its own: twice with `.cpuAndNeuralEngine`, then once with
+`.cpuOnly` and once with `.cpuAndGPU`, printing `TIME`/`TOTAL` lines in milliseconds. It decides
+between the candidate fixes: if the second Neural Engine pass is fast, the cost is a per-process
+first load and can be hidden by loading in the background (already the case) plus a clear status;
+if the encoder is slow on every pass, the options are a different compute-unit setting for the
+encoder (needs an accuracy and latency check) or reporting upstream. No fix is applied until this
+measurement exists.
+
 
 **Scripted:** `scripts/macbook_backup.sh --dry-run` first (shows sizes and checks free space), then
 `scripts/macbook_backup.sh`. It only copies into `~/DexDictate-backup-<timestamp>`: the app with its

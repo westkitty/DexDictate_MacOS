@@ -278,6 +278,9 @@ private enum RegistryChecks {
 enum LiveProviderProbe {
     @MainActor
     static func main() async {
+        if CommandLine.arguments.contains("--nemotron-load-timing") {
+            exit(await NemotronLoadTiming.run())
+        }
         let report = Report()
         await report.run("NemotronDirectManager.oneShotProcessOnRealAudio") { try await DirectManagerChecks.oneShot() }
         await report.run("NemotronDirectManager.chunkedAppendAtTapBufferSize") { try await DirectManagerChecks.chunked() }
