@@ -7,8 +7,8 @@
   "project_name": "DexDictate macOS",
   "project_root": ".",
   "artifact_path": "",
-  "state_revision": 5,
-  "last_updated": "2026-12-10T02:30:00Z",
+  "state_revision": 6,
+  "last_updated": "2026-12-11T17:30:00Z",
   "current_baseline": {
     "identity": "work branch cba14314e443f9ddc33c601a988f3a78233c0c7a / application source equivalent to origin/main 7cb739208ea11af6e20beccd9907affbe4500444",
     "state": "partially-verified",
@@ -398,6 +398,8 @@ The target result is a DexDictate build that preserves the selected microphone t
 | INV-008 | Existing dictation behavior remains intact | partially-verified | Full suite 756/0/11; VerificationRunner 77/0; runtime-only behaviors pending | Broad engine/output changes |
 | BRK-001 | VerificationRunner networking check | verified/resolved | Phase 1 verifier repair: 62/0 plus negative control | Verification-policy change |
 | UNK-002 | Installed live-caption behavior | unknown | Phase 2 installed-app run | Any live-path change |
+| BAK-001 | Pre-install backup of installed 1.8.0 exists | verified (copy only) | `~/DexDictate-backup-20261211T114558`; exe sha256 `ac7d4dc6…978f0e`; copy signature valid; rollback not exercised | Before any install |
+| LIVE-TEST-001 | 11 CI-skipped live-provider tests | not run | MacBook build failed: actool needs full Xcode (CLT only); 0 tests executed | Xcode available |
 | HEALTH-001 | Session Health Center remains metadata-only and non-authoritative | verified | Focused privacy/reducer/export tests + VerificationRunner 77/0 + full suite 756/0/11 | Health/provider/output/persistence changes |
 | HEALTH-002 | Empty/short/nonfinite capture is stopped before provider dispatch | verified | Capture validation tests + protected correction suites + full suite | Capture/resample/provider changes |
 
@@ -411,4 +413,5 @@ The **2026-09-15 automated forensic-repair and project-uplift source pass is com
 - **Revision 2 — 2026-08-27:** Recorded Phase 0 Mac evidence: build PASS; full suite 707 passed / 11 skipped / 0 failed; focused regressions PASS. Classified the sole VerificationRunner failure as a stale blanket network-source assertion because intentional bounded network features now exist. Installed-app/live-microphone/route-churn state remains unverified.
 - **Revision 3 — 2026-08-27:** Phase 1 repaired the verifier's exact approved networking boundary; VerificationRunner passed 62/0, the negative control rejected an unapproved token, and the full suite passed 707/0/11. BRK-001 resolved, PND-001 completed, and Phase 2 installed live-transcription proof remains the next active task.
 - **Revision 5 — 2026-12-10:** Cloud stabilization campaign on `claude/dexdictate-cloud-stabilization-dojtn4` (draft PR #8) from checkpoint `161aa38`, with `work/dexdictate-audio-hardening` `1fb52e4` merged non-destructively. Confirmed and repaired: trigger-during-transcription session orphaning, warm-up/real request collision (busy→silence), duplicate cancel completion, params/prompt lifetime hazard, Stop not cancelling paste/verification, popover-only bootstrap of HUD/Live Preview/runtime flags/history persistence/observers, sticky live-preview kill switch, onboarding completion not starting the engine, packaging that installed and deleted historical releases, non-portable lint baseline. Discovered `main` lint already red (stale count-bearing baseline reasons plus unbaselined debt from 6c2e227). Added UNV-002. MacBook runtime and live-caption visibility remain unverified (UNK-002, PND-002 still open). Nothing was installed, merged, released or deleted.
+- **Revision 6 — 2026-12-11:** MacBook pre-install backup taken (`~/DexDictate-backup-20261211T114558`; installed 1.8.0, exe sha256 `ac7d4dc6617ed21cdfdfb27a70b7b4441aac5d87f415a1a66780763b64978f0e`, authority `DexDictate Development`, copy signature valid, prefs and both model/data dirs copied). Live-provider test run failed before building tests: only Command Line Tools installed and the asset catalog needs actool from full Xcode; 0 tests executed. Runner script now selects an installed Xcode per-process or aborts clearly. Nothing installed.
 - **Revision 4 — 2026-09-15:** Completed the bounded empty-audio correction plus Local Dictation Session Health Center uplift. Count audit retained 21 UI/UX, 21 interaction-loop, 23 backend/technical, 21 quality-of-life, and 21 capability improvements plus WOW-01. Full suite passed 756/0/11; VerificationRunner passed 77/0; new/reshaped Health Center files passed strict SwiftLint with 0 violations. Repository-wide `make lint` remains blocked by inherited baseline/path debt. Installed microphone, route-churn/TCC, real-browser automation, and human visual/accessibility acceptance remain unverified; PND-002 and UNK-002 remain open. No stage/commit/push/install/release occurred.

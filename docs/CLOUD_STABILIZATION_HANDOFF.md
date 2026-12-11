@@ -9,7 +9,7 @@ microphone, no macOS UI). GitHub Actions `macos-latest` is the only compiler/tes
 |---|---|---|
 | CLOUD IMPLEMENTATION COMPLETE | **Yes, for the scope below** | Phases 1–9 and 11 implemented; Phase 10 has a procedure only (see "Measurements") |
 | MACOS CI VERIFIED | **Yes, on `026a5cb`** | lint + build-and-test success, run 48451945825; 781 tests, 11 skipped, 0 failures |
-| MACBOOK RUNTIME VERIFIED | **No** | Nothing was installed or run on the MacBook |
+| MACBOOK RUNTIME VERIFIED | **No** | Pre-install backup taken 2026-12-11 (below). Nothing installed. Live-provider tests did not run (build needs full Xcode) |
 | PRODUCTION READY | **No** | Requires MacBook runtime acceptance first |
 
 **Live transcription is not claimed fixed.** Several real defects on the caption path were fixed
@@ -227,6 +227,37 @@ bash -n build.sh scripts/validate_release.sh                         # syntax OK
 Swift sources were compiled only by CI.
 
 ## MacBook continuation: backup and rollback (do before installing anything)
+
+### Recorded result: backup taken 2026-12-11 (commit `bfd1ace`)
+
+User ran `scripts/macbook_backup.sh` on the MacBook Air (macOS 27.2.1, arm64). Output reported:
+
+| Item | Value |
+|---|---|
+| Backup folder | `~/DexDictate-backup-20261211T114558` (contains `MANIFEST.txt`, `ROLLBACK.txt`) |
+| Installed app | `/Applications/DexDictate.app` (only copy), 387 MiB |
+| Version | 1.8.0 (build 1.8.0) |
+| Executable sha256 | `ac7d4dc6617ed21cdfdfb27a70b7b4441aac5d87f415a1a66780763b64978f0e` |
+| Signing | Identifier `com.westkitty.dexdictate.macos`, Authority `DexDictate Development`, TeamIdentifier not set; copy signature valid |
+| Preferences | `com.westkitty.dexdictate.macos` exported; `…smartcleanup` domain absent (never written) |
+| Data | `Application Support/DexDictate` 71 files / 2,201,912 KiB; `FluidAudio/Models` 45 files / 1,084,848 KiB |
+| Free space | 10,606 MiB before the backup (about 7 GiB after) |
+
+Installed models: `nemotron-streaming`, `parakeet-tdt-0.6b-v3` (FluidAudio); `ggml-base.bin`,
+`ggml-small.bin`, `medium.en.bin`, `Moonshine` (DexDictate). Rollback has not been exercised
+(nothing has been installed yet, so there is nothing to roll back).
+
+### Recorded result: live-provider tests did NOT run (2026-12-11)
+
+`scripts/run_live_provider_tests.sh` resolved packages and then failed at build planning:
+`xcode-select: error: tool 'actool' requires Xcode, but active developer directory
+'/Library/Developer/CommandLineTools' is a command line tools instance`. `DexDictateKit` ships
+`Resources/Assets.xcassets`, so SwiftPM needs `actool`, which only full Xcode provides. Zero tests
+executed; the 11 tests remain **unrun**, not passed. The script now uses an installed
+`/Applications/Xcode*.app` via `DEVELOPER_DIR` for its own process (system `xcode-select` is not
+changed) and aborts with a clear message if no Xcode is installed. `build.sh` has the same
+requirement.
+
 
 **Scripted:** `scripts/macbook_backup.sh --dry-run` first (shows sizes and checks free space), then
 `scripts/macbook_backup.sh`. It only copies into `~/DexDictate-backup-<timestamp>`: the app with its

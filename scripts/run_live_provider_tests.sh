@@ -17,6 +17,21 @@ mkdir -p "$OUT_DIR"
 LOG="$OUT_DIR/live-provider-tests-$(date +%Y%m%dT%H%M%S).log"
 FILTER='LiveStreamingStatusVocabularyTests|NemotronDirectManagerDiagnosticTests|NemotronRealAudioPartialPipelineTests|TranscriptionProviderRegistryAutoLoadTests'
 
+# DexDictateKit ships an asset catalog, so the build needs actool, which only full
+# Xcode provides. With Command Line Tools selected, use an installed Xcode for this
+# process only (DEVELOPER_DIR); the system-wide xcode-select setting is not changed.
+if [ -z "${DEVELOPER_DIR:-}" ] && xcode-select -p 2>/dev/null | grep -q CommandLineTools; then
+    XCODE_APP="$(ls -d /Applications/Xcode*.app 2>/dev/null | head -1 || true)"
+    if [ -n "$XCODE_APP" ]; then
+        export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
+        echo "Using $DEVELOPER_DIR for this run (xcode-select unchanged)."
+    else
+        echo "ABORT: the build needs full Xcode (actool for the asset catalog); only Command Line Tools are installed." >&2
+        echo "No /Applications/Xcode*.app found. Nothing was built." >&2
+        exit 2
+    fi
+fi
+
 {
     echo "commit: $(git rev-parse HEAD)"
     echo "macOS: $(sw_vers -productVersion) ($(uname -m))"
@@ -36,10 +51,10 @@ echo "" | tee -a "$LOG"
 echo "== Per-test outcome" | tee -a "$LOG"
 grep -E "Test Case '.*' (passed|failed|skipped)" "$LOG" \
     | sed -E "s/.*Test Case '-\[DexDictateTests\.([A-Za-z]+) ([A-Za-z0-9_]+)\]' (passed|failed|skipped).*/\3  \1.\2/" \
-    | sort | tee -a "$LOG"
-grep -E "Executed [0-9]+ tests" "$LOG" | tail -1 | tee -a "$LOG"
+    | sort | tee -a "$LOG" || echo "(no test results: the build or run failed, see log)" | tee -a "$LOG"
+grep -E "Executed [0-9]+ tests" "$LOG" | tail -1 | tee -a "$LOG" || true
 echo "Skip reasons:" | tee -a "$LOG"
-grep -iE "skipped|XCTSkip" "$LOG" | grep -vE "Test Case|Executed" | sort -u | head -20 | tee -a "$LOG"
+{ grep -iE "skipped|XCTSkip" "$LOG" | grep -vE "Test Case|Executed" | sort -u | head -20 | tee -a "$LOG"; } || true
 echo ""
 echo "Full log: $LOG"
 exit "$status"
