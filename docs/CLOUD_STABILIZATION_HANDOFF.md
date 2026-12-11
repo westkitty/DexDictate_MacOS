@@ -255,8 +255,11 @@ Installed models: `nemotron-streaming`, `parakeet-tdt-0.6b-v3` (FluidAudio); `gg
 `Resources/Assets.xcassets`, so SwiftPM needs `actool`, which only full Xcode provides. Zero tests
 executed; the 11 tests remain **unrun**, not passed. The script now uses an installed
 `/Applications/Xcode*.app` via `DEVELOPER_DIR` for its own process (system `xcode-select` is not
-changed) and aborts with a clear message if no Xcode is installed. `build.sh` has the same
-requirement.
+changed) and, if no Xcode is installed, sets `DEXDICTATE_SKIP_ASSET_CATALOG=1`: an opt-in `Package.swift`
+switch that excludes `Resources/Assets.xcassets` so the package builds with Command Line Tools.
+None of the 11 tests uses images. Such a build lacks the app's images and must not be used to
+build or install the app; with the variable unset the manifest is unchanged. `build.sh` (the app
+build) still needs full Xcode.
 
 
 **Scripted:** `scripts/macbook_backup.sh --dry-run` first (shows sizes and checks free space), then

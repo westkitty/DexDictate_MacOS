@@ -26,11 +26,13 @@ if [ -z "${DEVELOPER_DIR:-}" ] && xcode-select -p 2>/dev/null | grep -q CommandL
         export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
         echo "Using $DEVELOPER_DIR for this run (xcode-select unchanged)."
     else
-        echo "ABORT: the build needs full Xcode (actool for the asset catalog); only Command Line Tools are installed." >&2
-        echo "No /Applications/Xcode*.app found. Nothing was built." >&2
-        exit 2
+        # None of the selected tests touches images, so build without the asset catalog.
+        export DEXDICTATE_SKIP_ASSET_CATALOG=1
+        echo "No Xcode found: building with Command Line Tools and without the image asset catalog (test-only)."
     fi
 fi
+SWIFT_TEST_FLAGS=()
+[ "${DEXDICTATE_SKIP_ASSET_CATALOG:-}" = "1" ] && SWIFT_TEST_FLAGS+=(--manifest-cache none)
 
 {
     echo "commit: $(git rev-parse HEAD)"
@@ -43,7 +45,8 @@ fi
 } | tee "$LOG"
 
 set +e
-swift test --filter "$FILTER" 2>&1 | tee -a "$LOG"
+echo "asset catalog skipped: ${DEXDICTATE_SKIP_ASSET_CATALOG:-0}" | tee -a "$LOG"
+swift test ${SWIFT_TEST_FLAGS[@]+"${SWIFT_TEST_FLAGS[@]}"} --filter "$FILTER" 2>&1 | tee -a "$LOG"
 status=${PIPESTATUS[0]}
 set -e
 

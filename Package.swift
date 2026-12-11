@@ -1,5 +1,12 @@
 // swift-tools-version: 5.9
+import Foundation
 import PackageDescription
+
+// Opt-in, test-only: DEXDICTATE_SKIP_ASSET_CATALOG=1 leaves the image asset catalog out
+// of DexDictateKit so the package builds with Command Line Tools alone (the catalog needs
+// actool, which only full Xcode provides). Images are missing from such a build, so never
+// use it to build the app; unset (the default), the manifest is unchanged.
+let skipAssetCatalog = ProcessInfo.processInfo.environment["DEXDICTATE_SKIP_ASSET_CATALOG"] == "1"
 
 let package = Package(
     name: "DexDictate_MacOS",
@@ -39,6 +46,7 @@ let package = Package(
                 "DexDictateObjCSupport"
             ],
             path: "Sources/DexDictateKit",
+            exclude: skipAssetCatalog ? ["Resources/Assets.xcassets"] : [],
             resources: [.process("Resources")]
         ),
         .executableTarget(
