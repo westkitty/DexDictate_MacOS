@@ -228,6 +228,16 @@ Swift sources were compiled only by CI.
 
 ## MacBook continuation: backup and rollback (do before installing anything)
 
+**Scripted:** `scripts/macbook_backup.sh --dry-run` first (shows sizes and checks free space), then
+`scripts/macbook_backup.sh`. It only copies into `~/DexDictate-backup-<timestamp>`: the app with its
+signature, executable hash, version and signing identity, both preference domains,
+`~/Library/Application Support/DexDictate` and `~/Library/Application Support/FluidAudio/Models`.
+It verifies the copies and writes `ROLLBACK.txt` and `MANIFEST.txt`. It has not been run on macOS
+from the cloud (syntax-checked only). The manual equivalent follows.
+
+The 11 CI-skipped live-provider tests: `scripts/run_live_provider_tests.sh` (logs to
+`artifacts/live-provider-tests/`, reports passed/failed/skipped per test).
+
 ```bash
 APP="/Applications/DexDictate.app"; [ -d "$APP" ] || APP="$HOME/Applications/DexDictate.app"
 BK="$HOME/DexDictate-backup-$(date +%Y%m%dT%H%M%S)"; mkdir -p "$BK"
