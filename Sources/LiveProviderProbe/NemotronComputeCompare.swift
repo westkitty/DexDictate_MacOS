@@ -61,33 +61,37 @@ enum NemotronComputeCompare {
         try await manager.loadModels(from: dir)
         let loadMs = Date().timeIntervalSince(loadStart) * 1000
 
-        await manager.reset()
         let buffers = try Fixtures.sampleBuffers()
         let audioSeconds = buffers.reduce(0.0) { $0 + Double($1.frameLength) / $1.format.sampleRate }
+        print("COMPARE \(label) load=\(Int(loadMs))ms audio=\(String(format: "%.1f", audioSeconds))s")
 
-        var processMs = 0.0
-        var worstCallMs = 0.0
-        for buffer in buffers {
-            let start = Date()
-            try await manager.appendAudio(buffer)
-            try await manager.processBufferedAudio()
-            let ms = Date().timeIntervalSince(start) * 1000
-            processMs += ms
-            worstCallMs = max(worstCallMs, ms)
+        // Pass 1 includes Core ML's first-prediction cost; pass 2 is the warmed, steady state a
+        // dictation after the first would see.
+        var words: [String] = []
+        for pass in 1...2 {
+            await manager.reset()
+            var callMs: [Double] = []
+            for buffer in buffers {
+                let start = Date()
+                try await manager.appendAudio(buffer)
+                try await manager.processBufferedAudio()
+                callMs.append(Date().timeIntervalSince(start) * 1000)
+            }
+            let finishStart = Date()
+            let final = try await manager.finish()
+            let finishMs = Date().timeIntervalSince(finishStart) * 1000
+            let processMs = callMs.reduce(0, +)
+            let chunkCalls = callMs.filter { $0 >= 20 }
+            let rtf = (processMs + finishMs) / 1000 / max(audioSeconds, 0.001)
+            print(
+                "COMPARE \(label) pass\(pass) process=\(Int(processMs))ms worstCall=\(Int(callMs.max() ?? 0))ms "
+                    + "chunkCalls=\(chunkCalls.map { String(Int($0)) }.joined(separator: "/"))ms "
+                    + "finish=\(Int(finishMs))ms rtf=\(String(format: "%.3f", rtf)) final=\(Fixtures.describe(final))"
+            )
+            words = final.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
         }
-        let finishStart = Date()
-        let final = try await manager.finish()
-        let finishMs = Date().timeIntervalSince(finishStart) * 1000
-        let rtf = (processMs + finishMs) / 1000 / max(audioSeconds, 0.001)
-
-        print(
-            "COMPARE \(label) load=\(Int(loadMs))ms process=\(Int(processMs))ms worstCall=\(Int(worstCallMs))ms "
-                + "finish=\(Int(finishMs))ms audio=\(String(format: "%.1f", audioSeconds))s rtf=\(String(format: "%.3f", rtf)) "
-                + "final=\(Fixtures.describe(final))"
-        )
-        let words = final.lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
         return Result(label: label, words: words)
     }
 

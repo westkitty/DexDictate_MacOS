@@ -340,6 +340,19 @@ prints load time, per-call and total processing time, real-time factor, and word
 Neural Engine transcript (no transcript text). Any change to the app's compute-unit setting is a
 behaviour change under the feature freeze and needs approval.
 
+**Compute-unit comparison, first run (commit `475d214`, 8.0 s of sample speech, one pass each):**
+
+| Setting | Load | Processing | Worst single call | Real-time factor | Word edits vs Neural Engine |
+|---|---|---|---|---|---|
+| cpuOnly | 26.6 s | 10.6 s | 10.1 s | 1.34 | 0 of 25 |
+| cpuAndGPU | 5.9 s | 8.5 s | 7.6 s | 1.12 | 0 of 25 |
+| cpuAndNeuralEngine | 99.6 s | 1.7 s | 0.76 s | 0.26 | baseline |
+
+Same transcript on all three. On CPU/GPU almost all processing time was one call, most likely Core
+ML's one-off first-prediction cost, which a load-time warm-up would absorb. The probe now runs the
+sample twice per setting to measure the warmed steady state before any recommendation. The Neural
+Engine load took 99.6 s here versus 288-306 s earlier, so that load time varies widely between runs.
+
 
 **Scripted:** `scripts/macbook_backup.sh --dry-run` first (shows sizes and checks free space), then
 `scripts/macbook_backup.sh`. It only copies into `~/DexDictate-backup-<timestamp>`: the app with its
