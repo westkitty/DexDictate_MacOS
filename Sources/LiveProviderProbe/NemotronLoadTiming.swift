@@ -35,7 +35,7 @@ enum NemotronLoadTiming {
             ("cpuAndNeuralEngine#1", .cpuAndNeuralEngine),
             ("cpuAndNeuralEngine#2", .cpuAndNeuralEngine),
             ("cpuOnly", .cpuOnly),
-            ("cpuAndGPU", .cpuAndGPU),
+            ("cpuAndGPU", .cpuAndGPU)
         ]
         var failures: Int32 = 0
         for (label, units) in passes {
