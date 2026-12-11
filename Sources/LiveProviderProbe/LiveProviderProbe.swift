@@ -281,6 +281,9 @@ enum LiveProviderProbe {
         if CommandLine.arguments.contains("--nemotron-load-timing") {
             exit(await NemotronLoadTiming.run())
         }
+        if CommandLine.arguments.contains("--nemotron-compute-compare") {
+            exit(await NemotronComputeCompare.run())
+        }
         let report = Report()
         await report.run("NemotronDirectManager.oneShotProcessOnRealAudio") { try await DirectManagerChecks.oneShot() }
         await report.run("NemotronDirectManager.chunkedAppendAtTapBufferSize") { try await DirectManagerChecks.chunked() }

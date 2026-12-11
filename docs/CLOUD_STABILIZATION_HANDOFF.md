@@ -322,6 +322,24 @@ if the encoder is slow on every pass, the options are a different compute-unit s
 encoder (needs an accuracy and latency check) or reporting upstream. No fix is applied until this
 measurement exists.
 
+**Measured on the MacBook (commit `95c7071`, 2026-12-11).** Per-model `MLModel.load` times:
+
+| Compute units | encoder_int8 (563 MiB) | other four models | Total |
+|---|---|---|---|
+| cpuAndNeuralEngine, 1st load | 305,848 ms | 689 ms | 306.5 s |
+| cpuAndNeuralEngine, 2nd load (same process) | 287,445 ms | 679 ms | 288.1 s |
+| cpuOnly | 4,767 ms | 390 ms | 5.2 s |
+| cpuAndGPU | 5,941 ms | 444 ms | 6.4 s |
+
+The whole delay is the int8 encoder being prepared for the Neural Engine, about 5 minutes on every
+load, with no reuse even inside one process. CPU or GPU loads take about 5-6 seconds. FluidAudio
+chose the Neural Engine for inference speed, so a CPU/GPU setting can't be adopted until its
+streaming speed and transcript accuracy are measured:
+`DEXDICTATE_SKIP_ASSET_CATALOG=1 swift run --manifest-cache none LiveProviderProbe --nemotron-compute-compare`
+prints load time, per-call and total processing time, real-time factor, and word edits versus the
+Neural Engine transcript (no transcript text). Any change to the app's compute-unit setting is a
+behaviour change under the feature freeze and needs approval.
+
 
 **Scripted:** `scripts/macbook_backup.sh --dry-run` first (shows sizes and checks free space), then
 `scripts/macbook_backup.sh`. It only copies into `~/DexDictate-backup-<timestamp>`: the app with its
