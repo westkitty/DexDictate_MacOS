@@ -43,15 +43,26 @@ NC='\033[0m'
 
 WANTS_RELEASE=0
 INSTALL_TARGET_SET=0
+# Install is a separate, explicit step from build/package. Plain `./build.sh` keeps its
+# historical meaning (build + install + launch for local development). `--release`
+# packages only and never stops, replaces, removes or launches an installed app unless
+# `--install` (or --user/--system) is also passed. `--no-install` builds the bundle only.
+INSTALL_MODE="default"
 
 usage() {
     cat <<EOF
-Usage: ./build.sh [--user | --system] [--release] [--help]
+Usage: ./build.sh [--user | --system] [--release] [--install | --no-install] [--help]
 
-  --user      Install the built app into ~/Applications
-  --system    Install the built app into /Applications (fails if not writable)
-  --release   Package zip + dmg artifacts into _releases/ and run release validation; requires '$CERT_NAME'
-  --help      Show this help text
+  --user        Install the built app into ~/Applications (implies --install)
+  --system      Install the built app into /Applications (implies --install; fails if not writable)
+  --release     Package zip + dmg + SHA256SUMS into _releases/ and run release validation;
+                requires '$CERT_NAME'. Does NOT install unless --install/--user/--system is given.
+                Never deletes or overwrites earlier release artifacts.
+  --install     Install (and launch) the built app even with --release
+  --no-install  Build and sign .build/$APP_NAME.app only; touch no installed app
+  --help        Show this help text
+
+  With no flags: build, install to the default location, and launch (local development).
 EOF
 }
 
@@ -72,6 +83,23 @@ fail() {
     exit 1
 }
 
+set_install_mode() {
+    if [ "$INSTALL_MODE" != "default" ] && [ "$INSTALL_MODE" != "$1" ]; then
+        fail "Conflicting install options: --no-install cannot be combined with --install/--user/--system."
+    fi
+    INSTALL_MODE="$1"
+}
+
+# True when this run should install. Resolved after argument parsing.
+wants_install() {
+    case "$INSTALL_MODE" in
+        install) return 0 ;;
+        none) return 1 ;;
+        default) [ "$WANTS_RELEASE" -eq 0 ] ;;
+        *) fail "Internal error: unknown INSTALL_MODE '$INSTALL_MODE'" ;;
+    esac
+}
+
 parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -79,14 +107,22 @@ parse_args() {
                 [ "$INSTALL_TARGET_SET" -eq 0 ] || fail "Choose only one install target: --user or --system."
                 INSTALL_DIR="$USER_INSTALL_DIR"
                 INSTALL_TARGET_SET=1
+                set_install_mode "install"
                 ;;
             --system)
                 [ "$INSTALL_TARGET_SET" -eq 0 ] || fail "Choose only one install target: --user or --system."
                 INSTALL_DIR="$SYSTEM_INSTALL_DIR"
                 INSTALL_TARGET_SET=1
+                set_install_mode "install"
                 ;;
             --release)
                 WANTS_RELEASE=1
+                ;;
+            --install)
+                set_install_mode "install"
+                ;;
+            --no-install)
+                set_install_mode "none"
                 ;;
             --help|-h)
                 usage
@@ -488,6 +524,44 @@ launch_installed_bundle() {
     log_warn "Launched $bundle_path but could not confirm the process started within 5s (it may still be starting, e.g. behind a permission prompt)."
 }
 
+ensure_release_artifacts_absent() {
+    local name existing=()
+    for name in "$@"; do
+        [ -e "$RELEASE_DIR/$name" ] && existing+=("$RELEASE_DIR/$name")
+    done
+    if [ "${#existing[@]}" -gt 0 ]; then
+        fail "Release artifacts for this version already exist: ${existing[*]}. Refusing to overwrite. Bump VERSION, or move the existing artifacts aside yourself."
+    fi
+}
+
+# Fails when the VERSION file and the static source Info.plist disagree, so a packaged
+# bundle (stamped from VERSION via the template) can never drift from the checked-in plist.
+validate_version_consistency() {
+    local version plist_short plist_bundle
+    version="$(tr -d '[:space:]' < "$VERSION_FILE")"
+    [ -n "$version" ] || fail "$VERSION_FILE is empty."
+    plist_short="$(plist_string_value CFBundleShortVersionString "$SOURCE_INFO_PLIST")"
+    plist_bundle="$(plist_string_value CFBundleVersion "$SOURCE_INFO_PLIST")"
+    if [ "$plist_short" != "$version" ] || [ "$plist_bundle" != "$version" ]; then
+        fail "Version drift: $VERSION_FILE=$version but $SOURCE_INFO_PLIST has CFBundleShortVersionString=$plist_short CFBundleVersion=$plist_bundle."
+    fi
+    grep -q "{{VERSION}}" "$INFO_TEMPLATE" || fail "$INFO_TEMPLATE must use the {{VERSION}} placeholder."
+}
+
+# Portable (no PlistBuddy) read of a <key>K</key><string>V</string> pair, tolerant of the
+# value being on the next line. Used for checks that must also run off-macOS.
+plist_string_value() {
+    awk -v key="$1" '
+        found && /<string>/ { sub(/.*<string>/, ""); sub(/<\/string>.*/, ""); print; exit }
+        index($0, "<key>" key "</key>") {
+            found = 1
+            line = $0
+            sub(/.*<key>[^<]*<\/key>/, "", line)
+            if (line ~ /<string>/) { sub(/.*<string>/, "", line); sub(/<\/string>.*/, "", line); print line; exit }
+        }
+    ' "$2"
+}
+
 package_release() {
     VERSION="$(cat "$VERSION_FILE")"
     local release_stem="${APP_NAME}-${VERSION}-macos-${TARGET_ARCH}"
@@ -496,7 +570,9 @@ package_release() {
     local checksum_name="${release_stem}-SHA256SUMS.txt"
 
     mkdir -p "$RELEASE_DIR"
-    rm -f "$RELEASE_DIR"/*.zip "$RELEASE_DIR"/*.dmg "$RELEASE_DIR"/*-SHA256SUMS.txt
+    # Historical releases are preserved: never delete other artifacts, and refuse to
+    # overwrite this version's artifacts (bump VERSION or move them aside deliberately).
+    ensure_release_artifacts_absent "$zip_name" "$dmg_name" "$checksum_name"
 
     log_info "Packaging release artifacts..."
     ditto -c -k --sequesterRsrc --keepParent "$BUNDLE" "$RELEASE_DIR/$zip_name"
@@ -531,24 +607,42 @@ package_release() {
 if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     parse_args "$@"
     check_host_architecture
-    ensure_install_target
+    if wants_install; then
+        ensure_install_target
+    else
+        log_info "Install step disabled for this run — no installed DexDictate.app will be stopped, replaced, removed or launched."
+    fi
     ensure_model
     validate_bundle_metadata
+    validate_version_consistency
+    if [ "$WANTS_RELEASE" -eq 1 ]; then
+        # Fail before a long build rather than after it.
+        release_version="$(tr -d '[:space:]' < "$VERSION_FILE")"
+        release_stem="${APP_NAME}-${release_version}-macos-${TARGET_ARCH}"
+        ensure_release_artifacts_absent "${release_stem}.zip" "${release_stem}.dmg" "${release_stem}-SHA256SUMS.txt"
+    fi
     build_products
     resolve_build_artifacts
-    stop_running_instances
+    if wants_install; then
+        stop_running_instances
+    fi
     assemble_bundle
     sign_bundle
-    # Defense in depth: stop_running_instances() already confirmed this above, before the
-    # build even started, but re-confirming immediately before install_bundle() replaces
-    # the bundle means this guarantee doesn't silently depend on that earlier call always
-    # running first (e.g. if this flow is ever reordered). Idempotent and cheap when
-    # already clear.
-    ensure_bundle_process_stopped "$INSTALL_DIR/$APP_NAME.app"
-    install_bundle
-    cleanup_alternate_install
-    verify_single_install
-    launch_installed_bundle "$INSTALL_DIR/$APP_NAME.app"
+
+    if wants_install; then
+        # Defense in depth: stop_running_instances() already confirmed this above, before the
+        # build even started, but re-confirming immediately before install_bundle() replaces
+        # the bundle means this guarantee doesn't silently depend on that earlier call always
+        # running first (e.g. if this flow is ever reordered). Idempotent and cheap when
+        # already clear.
+        ensure_bundle_process_stopped "$INSTALL_DIR/$APP_NAME.app"
+        install_bundle
+        cleanup_alternate_install
+        verify_single_install
+        launch_installed_bundle "$INSTALL_DIR/$APP_NAME.app"
+    else
+        log_success "Built and signed $BUNDLE (not installed)"
+    fi
 
     if [ "$WANTS_RELEASE" -eq 1 ]; then
         package_release

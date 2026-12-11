@@ -33,6 +33,28 @@ struct PasteDeliveryProfile: Equatable {
 /// - Important: Requires the Accessibility entitlement and user approval so that
 ///   `CGEvent.post(tap:)` is permitted to inject synthetic keyboard events.
 enum ClipboardManager {
+    /// Generation of pending (scheduled but not yet dispatched) synthetic pastes. Main-thread
+    /// only. Bumping it withdraws every paste whose Cmd+V has not been posted yet; a paste that
+    /// was already posted cannot be recalled. Clipboard restoration is unaffected.
+    private static var pasteDispatchGeneration = 0
+    static let pendingPasteCancelledReason = "Dictation was stopped before the paste was sent. Nothing was pasted."
+
+    /// Withdraws all scheduled-but-undispatched synthetic pastes. Must be called on the main thread.
+    static func cancelPendingPasteDispatches() {
+        precondition(Thread.isMainThread, "cancelPendingPasteDispatches must run on the main thread")
+        pasteDispatchGeneration &+= 1
+        Safety.log("ClipboardManager — pending paste dispatches withdrawn (generation=\(pasteDispatchGeneration))", category: .output)
+    }
+
+    private static func isPasteStillWanted(_ generation: Int, completion: (OutputDelivery) -> Void) -> Bool {
+        guard generation == pasteDispatchGeneration else {
+            Safety.log("ClipboardManager — pending paste withdrawn before dispatch (stopped).", category: .output)
+            completion(.blocked(reason: pendingPasteCancelledReason))
+            return false
+        }
+        return true
+    }
+
     struct SavedPasteboardContents {
         let hadOriginalContents: Bool
         let items: [SavedPasteboardItem]
@@ -185,11 +207,13 @@ enum ClipboardManager {
         completion: @escaping (OutputDelivery) -> Void
     ) {
         let deadline = Date().addingTimeInterval(profile.initialDelay + profile.activationTimeout)
+        let generation = pasteDispatchGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + profile.initialDelay) {
             waitForTargetActivationAndPaste(
                 targetApplication: targetApplication,
                 profile: profile,
                 deadline: deadline,
+                generation: generation,
                 completion: completion
             )
         }
@@ -199,8 +223,10 @@ enum ClipboardManager {
         targetApplication: OutputTargetApplication?,
         profile: PasteDeliveryProfile,
         deadline: Date,
+        generation: Int,
         completion: @escaping (OutputDelivery) -> Void
     ) {
+        guard isPasteStillWanted(generation, completion: completion) else { return }
         guard let targetApplication else {
             guard isFocusedElementEditable() else {
                 Safety.log("ClipboardManager — paste aborted: focused element is not editable. Text remains on clipboard.", category: .output)
@@ -245,6 +271,7 @@ enum ClipboardManager {
                 targetApplication: targetApplication,
                 profile: profile,
                 deadline: deadline,
+                generation: generation,
                 completion: completion
             )
         }
@@ -293,11 +320,13 @@ enum ClipboardManager {
         completion: @escaping (OutputDelivery) -> Void
     ) {
         let deadline = Date().addingTimeInterval(profile.initialDelay + profile.activationTimeout)
+        let generation = pasteDispatchGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + profile.initialDelay) {
             waitForTargetActivationAndSelectAllPaste(
                 targetApplication: targetApplication,
                 profile: profile,
                 deadline: deadline,
+                generation: generation,
                 completion: completion
             )
         }
@@ -307,8 +336,10 @@ enum ClipboardManager {
         targetApplication: OutputTargetApplication?,
         profile: PasteDeliveryProfile,
         deadline: Date,
+        generation: Int,
         completion: @escaping (OutputDelivery) -> Void
     ) {
+        guard isPasteStillWanted(generation, completion: completion) else { return }
         guard let targetApplication else {
             guard isFocusedElementEditable() else {
                 Safety.log("ClipboardManager — select-all-paste aborted: focused element is not editable. Text remains on clipboard.", category: .output)
@@ -352,6 +383,7 @@ enum ClipboardManager {
                 targetApplication: targetApplication,
                 profile: profile,
                 deadline: deadline,
+                generation: generation,
                 completion: completion
             )
         }

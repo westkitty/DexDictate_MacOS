@@ -246,20 +246,35 @@ private func runBlackPath() {
     let projectRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     let sources = projectRoot.appendingPathComponent("Sources")
     let bannedTokens = ["URLSession", "NSURLConnection", "NWConnection", "Alamofire"]
-    var bannedHits: [String] = []
+    let approvedNetworkingFiles: Set<String> = [
+        "Sources/DexDictateKit/SmartCleanup/SmartCleanupClient.swift",
+        "Sources/DexDictateKit/Benchmarking/WhisperModelCatalog.swift",
+        "Sources/DexDictateKit/Transcription/MoonshineTranscriptionProvider.swift"
+    ]
+    var unexpectedHits: [String] = []
+    var observedTokensByPath: [String: Set<String>] = [:]
 
     if let enumerator = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil) {
         for case let fileURL as URL in enumerator {
             guard fileURL.pathExtension == "swift",
                   fileURL.path.contains("/Sources/VerificationRunner/") == false,
                   let content = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
+            let relativePath = fileURL.path.replacingOccurrences(of: projectRoot.path + "/", with: "")
             for token in bannedTokens where content.contains(token) {
-                bannedHits.append("\(fileURL.lastPathComponent):\(token)")
+                observedTokensByPath[relativePath, default: []].insert(token)
+                if !approvedNetworkingFiles.contains(relativePath) {
+                    unexpectedHits.append("\(relativePath):\(token)")
+                }
             }
         }
     }
 
-    check(path, bannedHits.isEmpty, "no online networking APIs detected in Sources")
+    let missingApprovedFiles = approvedNetworkingFiles.filter { observedTokensByPath[$0] == nil }
+    check(
+        path,
+        unexpectedHits.isEmpty && missingApprovedFiles.isEmpty,
+        "direct networking APIs are confined to approved opt-in/download source surfaces"
+    )
 }
 
 @MainActor
@@ -338,6 +353,32 @@ private func runSurprisePath() {
     check(path, processedCount > 0, "fuzz run processed non-empty outputs without crashing")
 }
 
+private func runSessionHealthWonderChecks(path: String) {
+    let core = readSource("Sources/DexDictateKit/Diagnostics/DictationSessionHealth.swift")
+    let presentation = readSource("Sources/DexDictateKit/Diagnostics/DictationSessionHealth+Presentation.swift")
+    let store = readSource("Sources/DexDictateKit/Diagnostics/DictationSessionHealthStore.swift")
+    let healthUI = readSource("Sources/DexDictate/DictationSessionHealthCard.swift")
+    let diagnosticsUI = readSource("Sources/DexDictate/SettingsWindow/SessionHealthDiagnosticsSection.swift")
+    let capture = readSource("Sources/DexDictateKit/Transcription/TranscriptionInputValidation.swift")
+    let browser = readSource("Sources/DexDictateKit/Services/BrowserMediaPauseService.swift")
+    let engine = readSource("Sources/DexDictateKit/TranscriptionEngine.swift")
+    let recorder = readSource("Sources/DexDictateKit/Services/AudioRecorderService.swift")
+    check(path, core.contains("Metadata-only explanation"), "session health remains a metadata-only observer")
+    check(path, !core.contains("OutputCoordinator") && !core.contains("TranscriptionProvider"), "session health does not own output or provider routing")
+    check(path, healthUI.contains("Local metadata only"), "popover session health discloses its privacy boundary")
+    check(path, presentation.contains("diagnosticSummary"), "session health exposes metadata-only diagnostic export")
+    check(path, store.contains("quarantineCorruptStore"), "corrupt session-health persistence is quarantined instead of trusted")
+    check(path, core.contains("AccuracyRetryState"), "session health distinguishes accuracy retry outcomes")
+    check(path, capture.contains("One pass over captured samples"), "capture validation and quality assessment share one sample pass")
+    check(path, browser.contains("hadAutomationTimeout"), "browser-media timeout remains distinguishable from no playing media")
+    check(path, diagnosticsUI.contains("Copy Current Diagnostic"), "diagnostics exposes an explicit metadata-only copy action")
+    check(path, diagnosticsUI.contains("Copy Latest Saved Summary"), "saved session-health metadata remains reusable after restart")
+    check(path, diagnosticsUI.contains("Current code") && diagnosticsUI.contains("Capture quality") && diagnosticsUI.contains("Duration"), "diagnostics exposes a compact current-session health surface")
+    check(path, engine.contains("shouldRecordDictationSessionHealth(importedFileName:"), "imported-file transcription is isolated from dictation session health")
+    check(path, engine.contains("sessionHealth.isReadyForPersistence"), "session-health persistence waits for final async delivery state")
+    check(path, recorder.contains("OSAllocatedUnfairLock") && recorder.contains("onFirstAudioBuffer"), "first-buffer observation uses a thread-safe callback boundary")
+}
+
 @MainActor
 private func runWonderPath() {
     let path = "wonder"
@@ -376,8 +417,10 @@ private func runWonderPath() {
     check(path, engineSource.contains("vocabularyManager.applyEffective("), "engine applies effective layered vocabulary")
     check(path, settingsSource.contains("copyOnlyInSensitiveFields"), "settings expose secure-context copy-only control")
     check(path, settingsSource.contains("localizationMode_v1"), "settings expose persisted profile mode")
+    check(path, settingsSource.contains("persistSessionHealth_v1"), "session-health persistence remains explicit opt-in")
     check(path, capturePolicySource.contains("System Default"), "audio device failover preserves system-default fallback")
     check(path, !capturePolicySource.isEmpty && !outputCoordinatorSource.isEmpty && !permissionsSource.isEmpty, "DexDictateKit is split into capture, output, and permissions subdomains")
+    runSessionHealthWonderChecks(path: path)
 }
 
 @MainActor

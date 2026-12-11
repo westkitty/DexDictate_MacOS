@@ -102,9 +102,23 @@ public final class LivePreviewController: ObservableObject {
         engine.transcriptionProviderRegistry.$lastResolution
             .sink { [weak self] resolution in self?.handleResolutionChanged(resolution) }
             .store(in: &lifecycleCancellables)
+
+        // The engine's own per-session record of what actually started (or failed to
+        // start). `lastResolution` only says what the resolver *selected*; a selected
+        // provider can still throw from `startTranscription()`, and before this the user
+        // saw a silently blank caption area in that case.
+        engine.$livePreviewDiagnostics
+            .sink { [weak self] _ in self?.handleDiagnosticsChanged() }
+            .store(in: &lifecycleCancellables)
     }
 
     private func handleStateChanged(_ state: EngineState) {
+        if state == .listening {
+            // "Killed for session" means exactly that: one session. Previously the flag
+            // was never cleared, so a single transient provider outage permanently
+            // disabled live captions until the app was relaunched.
+            resetKillSwitchForNewSession()
+        }
         guard settings.livePreviewEnabled, !isKilledForSession else {
             endSession(clearImmediately: true)
             return
@@ -133,16 +147,47 @@ public final class LivePreviewController: ObservableObject {
         updateUnavailableReason(from: resolution)
     }
 
+    private func handleDiagnosticsChanged() {
+        guard settings.livePreviewEnabled, !isKilledForSession, engine?.state == .listening else { return }
+        updateUnavailableReason(from: registry?.lastResolution)
+    }
+
+    private func resetKillSwitchForNewSession() {
+        guard isKilledForSession || killReason != nil else { return }
+        isKilledForSession = false
+        killReason = nil
+    }
+
     private func updateUnavailableReason(from resolution: TranscriptionProviderRegistry.Resolution?) {
-        // Only explain a genuine engine limitation — if the user turned Live Transcription
-        // off deliberately, resolveActiveProvider() also reports usesLiveStreaming: false,
-        // but showing an "unavailable" message there would misattribute a deliberate choice
-        // to a capability gap. Stay silent (matches pre-existing behavior) in that case.
-        guard settings.liveTranscriptionEnabled, let resolution, !resolution.usesLiveStreaming else {
-            unavailableReason = nil
-            return
+        unavailableReason = Self.unavailableReason(
+            liveTranscriptionEnabled: settings.liveTranscriptionEnabled,
+            resolution: resolution,
+            diagnostics: engine?.livePreviewDiagnostics
+        )
+    }
+
+    /// Pure decision for the "why are there no live words" message.
+    ///
+    /// - Live Transcription deliberately off: never explain (that is a choice, not a gap).
+    /// - Resolver selected no streaming provider: explain the engine limitation.
+    /// - Resolver selected one but it failed to start this session: say so, so the user
+    ///   is not left staring at a blank caption area that looks identical to "no speech yet".
+    nonisolated static func unavailableReason(
+        liveTranscriptionEnabled: Bool,
+        resolution: TranscriptionProviderRegistry.Resolution?,
+        diagnostics: LivePreviewSessionDiagnostics?
+    ) -> String? {
+        guard liveTranscriptionEnabled, let resolution else { return nil }
+        if !resolution.usesLiveStreaming {
+            return "Live text is unavailable with the selected transcription engine (\(resolution.selectedProviderDisplayName)). Final transcription will still appear when recording ends."
         }
-        unavailableReason = "Live text is unavailable with the selected transcription engine (\(resolution.selectedProviderDisplayName)). Final transcription will still appear when recording ends."
+        if let diagnostics,
+           diagnostics.requestedProviderID != nil,
+           diagnostics.activeProviderID == nil,
+           diagnostics.startFailure != nil {
+            return "Live text could not start with \(resolution.selectedProviderDisplayName). Final transcription will still appear when recording ends."
+        }
+        return nil
     }
 
     private func beginSession() {
@@ -196,14 +241,19 @@ public final class LivePreviewController: ObservableObject {
     }
 
     private func checkProviderHealth() {
-        guard let registry, let resolution = registry.lastResolution, resolution.usesLiveStreaming else { return }
+        // Watch the provider the engine actually started for this session, not merely the
+        // registry's latest selection (which can differ when the selected one failed to start).
+        guard let registry, let activeID = engine?.activeLivePreviewProviderID else { return }
         let report = registry.refreshHealthReport()
-        if report[resolution.selectedProviderID]?.isAvailable == false {
-            killForSession(reason: "\(resolution.selectedProviderDisplayName) became unavailable")
+        if report[activeID]?.isAvailable == false {
+            let name = registry.lastResolution.flatMap {
+                $0.selectedProviderID == activeID ? $0.selectedProviderDisplayName : nil
+            } ?? activeID.rawValue
+            killForSession(reason: "\(name) became unavailable")
         }
     }
 
-    private func killForSession(reason: String) {
+    func killForSession(reason: String) {
         guard !isKilledForSession else { return }
         isKilledForSession = true
         killReason = reason

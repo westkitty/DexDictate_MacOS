@@ -12,24 +12,26 @@ struct DexDictateApp: App {
     @StateObject private var engine = TranscriptionEngine.shared
     @StateObject private var permissionManager = PermissionManager.shared
     @StateObject private var scanner = AudioDeviceScanner()
-    @StateObject private var profileManager = ProfileManager()
+    // Controllers essential to runtime behavior are owned by AppRuntime (app lifetime),
+    // not by this scene, so they can be wired at launch without the popover ever opening.
+    @StateObject private var profileManager = AppRuntime.shared.profileManager
     @StateObject private var benchmarkCaptureController = BenchmarkCaptureWindowController()
     @StateObject private var settings = AppSettings.shared
     @StateObject private var menuBarIconController = MenuBarIconController.shared
     @StateObject private var modelCatalog = WhisperModelCatalog.shared
-    @StateObject private var adaptiveBenchmarkController = AdaptiveBenchmarkController()
+    @StateObject private var adaptiveBenchmarkController = AppRuntime.shared.adaptiveBenchmarkController
     @StateObject private var benchmarkResultsStore = BenchmarkResultsStore.shared
     
     // HUD Controller
-    @StateObject private var hudController = FloatingHUDController()
+    @StateObject private var hudController = AppRuntime.shared.hudController
     // History Controller
-    @StateObject private var historyController = HistoryWindowController()
+    @StateObject private var historyController = AppRuntime.shared.historyController
     // Help Controller
-    @StateObject private var helpController = HelpWindowController()
+    @StateObject private var helpController = AppRuntime.shared.helpController
     // Settings Controller
-    @StateObject private var settingsWindowController = SettingsWindowController()
+    @StateObject private var settingsWindowController = AppRuntime.shared.settingsWindowController
     // Packet 14: display-only live preview, default off.
-    @StateObject private var livePreviewController = LivePreviewController()
+    @StateObject private var livePreviewController = AppRuntime.shared.livePreviewController
 
     init() {
         Safety.setupDirectories()
@@ -110,32 +112,15 @@ struct DexDictateApp: App {
                 // Fires every time the MenuBarExtra popover opens.
                 permissionManager.startMonitoring(engine: engine)
                 permissionManager.refreshPermissions()
-                profileManager.synchronizeBundledVocabulary(with: engine.vocabularyManager)
+                // Essential wiring normally already ran at launch; idempotent no-op then.
+                AppRuntime.shared.bootstrapEssentialServices()
                 profileManager.refreshDynamicContent()
-                ExperimentFlags.applyRuntimeSettings(settings)
                 modelCatalog.refresh()
 
                 let modelResolution = modelCatalog.resolveSelection(savedID: settings.activeWhisperModelID)
                 if modelResolution.resolvedID != settings.activeWhisperModelID {
                     settings.activeWhisperModelID = modelResolution.resolvedID
                 }
-
-                // UI controllers require SwiftUI-owned objects so they must be wired here
-                // (not in applicationDidFinishLaunching). Idempotent — safe on every open.
-                hudController.setup(
-                    engine: engine,
-                    profileManager: profileManager,
-                    livePreviewController: livePreviewController,
-                    onDetachHistory: { MainActorAction.run { historyController.show() } },
-                    onOpenHelp: { MainActorAction.run { helpController.show() } }
-                )
-                historyController.setup(engine: engine, vocabularyManager: engine.vocabularyManager)
-                adaptiveBenchmarkController.start(engine: engine)
-                // Packet 13: observes TranscriptionHistory (not TranscriptionEngine) for
-                // newly-committed transcripts. Idempotent — safe on every popover open.
-                SmartCleanupCoordinator.shared.start(history: engine.history)
-                // Packet 14: display-only live preview. Idempotent — safe on every popover open.
-                livePreviewController.start(engine: engine)
 
                 // Engine already running (started at launch). Nothing more to do.
                 // `engine.state` alone can't distinguish "launch startup is still in flight"
@@ -146,79 +131,9 @@ struct DexDictateApp: App {
                 // history entries.
                 guard engine.state == .stopped, !appDelegate.didAttemptEngineStartAtLaunch else { return }
 
-                // Fallback: onboarding just completed or launch startup was skipped.
-                permissionManager.requestPermissions()
-                permissionManager.requestMicrophoneIfNeeded()
-                engine.setPermissionManager(permissionManager)
-
-                if let activeModel = modelCatalog.activeDescriptor(settings: settings) {
-                    engine.loadWhisperModel(descriptor: activeModel)
-                }
-
-                if settings.persistHistory {
-                    Task {
-                        let saved = await HistoryPersistenceManager.loadAsync()
-                        if !saved.isEmpty {
-                            for item in saved {
-                                engine.history.insert(item)
-                            }
-                        }
-                    }
-                }
-
-                Task {
-                    await engine.startSystem()
-                }
-
-                // Show/hide is decided once, centrally, in FloatingHUDController.refreshVisibility() —
-                // it's already visible if Live Preview needs its caption surface, independent
-                // of this setting; this call just accounts for the persistent setting too.
-                hudController.refreshVisibility()
-            }
-            .onChange(of: settings.showFloatingHUD) { _, _ in
-                hudController.refreshVisibility()
-            }
-            .onChange(of: settings.useExperimentalNanoHUD) { _, _ in
-                hudController.refreshVisibility()
-            }
-            .onChange(of: settings.localizationMode) { _, _ in
-                profileManager.synchronizeFromSettings()
-                profileManager.synchronizeBundledVocabulary(with: engine.vocabularyManager)
-                profileManager.refreshDynamicContent()
-            }
-            .onChange(of: settings.activeWhisperModelID) { _, _ in
-                modelCatalog.refresh()
-                if engine.state == .ready || engine.state == .stopped,
-                   let activeModel = modelCatalog.activeDescriptor(settings: settings) {
-                    engine.loadWhisperModel(descriptor: activeModel)
-                }
-            }
-            .onChange(of: settings.utteranceEndPreset) { _, _ in
-                if engine.state == .ready || engine.state == .stopped {
-                    ExperimentFlags.applyRuntimeSettings(settings)
-                }
-            }
-            .onChange(of: settings.enableTrailingTrimExperiment) { _, _ in
-                if engine.state == .ready || engine.state == .stopped {
-                    ExperimentFlags.applyRuntimeSettings(settings)
-                }
-            }
-            .onChange(of: settings.enableSilenceTrim) { _, _ in
-                if engine.state == .ready || engine.state == .stopped {
-                    ExperimentFlags.applyRuntimeSettings(settings)
-                }
-            }
-            .onChange(of: engine.lastDictationCompletionAt) { _, newValue in
-                if newValue != nil {
-                    adaptiveBenchmarkController.noteDictationFinished()
-                }
-            }
-            .onReceive(engine.history.$items.debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)) { items in
-                if settings.persistHistory {
-                    Task {
-                        await HistoryPersistenceManager.saveAsync(items)
-                    }
-                }
+                // Fallback: onboarding completed without the completion observer firing, or
+                // launch startup was otherwise skipped. Same single startup path as launch.
+                appDelegate.startEngineAfterOnboardingIfNeeded()
             }
         } label: {
             MenuBarStatusLabel(
@@ -738,6 +653,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         if !AppSettings.shared.hasCompletedOnboarding {
             showOnboarding()
+            observeOnboardingCompletion()
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 LaunchIntroController.shared.playIfNeeded()
@@ -753,11 +669,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// UI-owned objects (hudController, historyController, etc.) are wired later
     /// in .onAppear when SwiftUI has initialised them.
     private func startEngineAtLaunch() {
+        guard !didAttemptEngineStartAtLaunch else { return }
         didAttemptEngineStartAtLaunch = true
+        onboardingCompletionObserver = nil
         let engine = TranscriptionEngine.shared
         let permissionManager = PermissionManager.shared
         let settings = AppSettings.shared
         let modelCatalog = WhisperModelCatalog.shared
+
+        // HUD, Live Preview, runtime flags, vocabulary, history persistence and settings
+        // observers — previously wired only when the popover first opened.
+        AppRuntime.shared.bootstrapEssentialServices(engine: engine, settings: settings)
 
         permissionManager.startMonitoring(engine: engine)
         permissionManager.refreshPermissions()
@@ -781,6 +703,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             await engine.startSystem()
         }
+    }
+
+    /// Starts the engine once onboarding has been completed, through the same path as a
+    /// normal launch. Idempotent (guarded by `didAttemptEngineStartAtLaunch`).
+    func startEngineAfterOnboardingIfNeeded() {
+        guard AppSettings.shared.hasCompletedOnboarding, !didAttemptEngineStartAtLaunch else { return }
+        PermissionManager.shared.requestPermissions()
+        PermissionManager.shared.requestMicrophoneIfNeeded()
+        startEngineAtLaunch()
+    }
+
+    private var onboardingCompletionObserver: AnyCancellable?
+
+    /// Before this, finishing onboarding left the hotkey dead until the user opened the
+    /// popover (the only place the fallback startup ran).
+    private func observeOnboardingCompletion() {
+        onboardingCompletionObserver = NotificationCenter.default
+            .publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.startEngineAfterOnboardingIfNeeded()
+            }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

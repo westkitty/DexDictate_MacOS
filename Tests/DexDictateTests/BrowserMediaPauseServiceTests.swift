@@ -138,12 +138,12 @@ final class BrowserMediaPauseServiceTests: XCTestCase {
         XCTAssertEqual(scriptCallCount.count, 2, "scriptRunner must be called once per running supported browser")
 
         let chromeEntry = session!.entries.first { $0.bundleIdentifier == "com.google.Chrome" }
-        let braveEntry  = session!.entries.first { $0.bundleIdentifier == "com.brave.Browser" }
+        let braveEntry = session!.entries.first { $0.bundleIdentifier == "com.brave.Browser" }
 
         XCTAssertNotNil(chromeEntry, "Session must contain an entry for Chrome")
-        XCTAssertNotNil(braveEntry,  "Session must contain an entry for Brave")
+        XCTAssertNotNil(braveEntry, "Session must contain an entry for Brave")
         XCTAssertEqual(chromeEntry?.pausedCount, 2)
-        XCTAssertEqual(braveEntry?.pausedCount,  1)
+        XCTAssertEqual(braveEntry?.pausedCount, 1)
     }
 
     // MARK: - 6. Resume only runs for entries with pausedCount > 0
@@ -220,12 +220,12 @@ final class BrowserMediaPauseServiceTests: XCTestCase {
         XCTAssertEqual(scriptCallCount.count, 2, "scriptRunner must be called for every running browser regardless of individual results")
 
         let chromeEntry = session!.entries.first { $0.bundleIdentifier == "com.google.Chrome" }
-        let braveEntry  = session!.entries.first { $0.bundleIdentifier == "com.brave.Browser" }
+        let braveEntry = session!.entries.first { $0.bundleIdentifier == "com.brave.Browser" }
 
         XCTAssertNotNil(chromeEntry)
         XCTAssertNotNil(braveEntry)
         XCTAssertEqual(chromeEntry?.pausedCount, 0, "Chrome entry must record count 0 on script failure")
-        XCTAssertEqual(braveEntry?.pausedCount,  1, "Brave entry must record the correct paused count")
+        XCTAssertEqual(braveEntry?.pausedCount, 1, "Brave entry must record the correct paused count")
         XCTAssertTrue(session!.hasPausedMedia, "hasPausedMedia must be true because Brave paused media")
     }
 
@@ -249,4 +249,52 @@ final class BrowserMediaPauseServiceTests: XCTestCase {
         let session = await sut.pauseIfNeeded()
         XCTAssertNil(session, "pauseIfNeeded() must return nil when no supported browsers are running")
     }
+
+    func testDelayedScriptFailsOpenAtConfiguredTimeout() async {
+        let sut = BrowserMediaPauseService(
+            runningAppsProvider: { ["com.brave.Browser"] },
+            scriptRunner: { _ in
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+                        continuation.resume(returning: 3)
+                    }
+                }
+            },
+            settingsProvider: { true },
+            scriptTimeoutNanoseconds: 10_000_000
+        )
+
+        let startedAt = Date()
+        let session = await sut.pauseIfNeeded()
+        let elapsed = Date().timeIntervalSince(startedAt)
+
+        XCTAssertLessThan(elapsed, 0.5, "A stalled browser script must fail open promptly")
+        XCTAssertEqual(session?.entries.first?.pausedCount, 0)
+        XCTAssertEqual(session?.entries.first?.timedOut, true)
+        XCTAssertEqual(session?.hadAutomationTimeout, true)
+    }
+    func testTimeoutWinsAndLateRunnerCannotResolveContinuationTwice() async {
+        let lateRunnerFinished = Counter()
+        let sut = BrowserMediaPauseService(
+            runningAppsProvider: { ["com.brave.Browser"] },
+            scriptRunner: { _ in
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.04) {
+                        lateRunnerFinished.increment()
+                        continuation.resume(returning: 2)
+                    }
+                }
+            },
+            settingsProvider: { true },
+            scriptTimeoutNanoseconds: 5_000_000
+        )
+
+        let session = await sut.pauseIfNeeded()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+
+        XCTAssertEqual(session?.hadAutomationTimeout, true)
+        XCTAssertEqual(session?.entries.first?.pausedCount, 0)
+        XCTAssertEqual(lateRunnerFinished.count, 1, "The late runner should finish without a second continuation resume")
+    }
+
 }

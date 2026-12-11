@@ -127,17 +127,24 @@ if [ -f "$INFO_PLIST" ]; then
         fail "CFBundleIdentifier missing or unreadable"
     fi
 
-    if /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$INFO_PLIST" >>"$REPORT_PATH" 2>&1; then
-        pass "NSMicrophoneUsageDescription readable"
-    else
-        fail "NSMicrophoneUsageDescription missing or unreadable"
-    fi
+    for usage_key in NSMicrophoneUsageDescription NSAccessibilityUsageDescription \
+        NSSpeechRecognitionUsageDescription NSAppleEventsUsageDescription; do
+        if /usr/libexec/PlistBuddy -c "Print :$usage_key" "$INFO_PLIST" >>"$REPORT_PATH" 2>&1; then
+            pass "$usage_key readable"
+        else
+            fail "$usage_key missing or unreadable"
+        fi
+    done
 
-    if /usr/libexec/PlistBuddy -c "Print :NSAccessibilityUsageDescription" "$INFO_PLIST" >>"$REPORT_PATH" 2>&1; then
-        pass "NSAccessibilityUsageDescription readable"
-    else
-        fail "NSAccessibilityUsageDescription missing or unreadable"
-    fi
+    expected_version="$(tr -d '[:space:]' < VERSION)"
+    for version_key in CFBundleShortVersionString CFBundleVersion; do
+        bundle_version="$(/usr/libexec/PlistBuddy -c "Print :$version_key" "$INFO_PLIST" 2>/dev/null || true)"
+        if [ "$bundle_version" = "$expected_version" ]; then
+            pass "$version_key matches VERSION ($expected_version)"
+        else
+            fail "$version_key '$bundle_version' does not match VERSION '$expected_version'"
+        fi
+    done
 fi
 
 append_command "Code signing verification" codesign --verify --deep --strict --verbose=2 "$APP_PATH"

@@ -117,4 +117,13 @@ final class AppSettingsRestoreDefaultsTests: XCTestCase {
 
         XCTAssertEqual(confirmCallCount, 1)
     }
+    func testRestoreDefaultsDisablesSessionHealthPersistence() {
+        let settings = AppSettings.shared
+        settings.persistSessionHealth = true
+
+        settings.restoreDefaults()
+
+        XCTAssertFalse(settings.persistSessionHealth)
+    }
+
 }

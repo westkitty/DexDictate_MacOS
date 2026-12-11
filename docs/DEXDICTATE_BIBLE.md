@@ -5555,3 +5555,64 @@ The proposed "AX -> CGEvent Cmd+V -> clipboard-restore + toast" chain already ex
 ### 25.3 Validation + remaining risk
 - swift build; swift test 366 passed/0 failures.
 - FocusedTextReader and the live wiring depend on real AX focus and a loaded model, so they are covered by build + headless-safety tests + the pure combiner unit tests; end-to-end accuracy/latency benefit should be confirmed on-device.
+
+## Section 26. Forensic Repair + Local Dictation Session Health Uplift
+
+### 26.1 Ledger Entry B-0054
+
+- **Entry ID:** B-0054
+- **Timestamp:** 2026-09-15 America/Detroit
+- **Branch / baseline:** `work/dexdictate-audio-hardening` from `fe96bfa7fd4482112c0b98ffd9bca2186287aacf`.
+- **Goal:** Close the confirmed empty-audio/browser-pause defect and add a privacy-preserving, non-authoritative Session Health layer that explains the real dictation loop without storing speech or taking control of transcription/output.
+- **Protected correction preserved:** recorder startup no longer waits for browser automation; browser media pause is bounded/fail-open; zero, sub-300 ms, invalid-rate, and non-finite capture is rejected before backend dispatch; capture failure has distinct user feedback; stale browser sessions are resumed/ignored safely.
+- **Flagship implemented — Local Dictation Session Health Center:**
+  - metadata-only per-session state for trigger acceptance, input opening, first audio, capture quality/duration, silence auto-stop, command precheck, provisional preview, final transcription, accuracy retry, route recovery/fallback, delivery disposition, and terminal remediation;
+  - no transcript text, captured audio, focused-field content, target-app identity, or microphone UID stored in the Health model;
+  - Health has no provider-selection or output-delivery authority; final transcription and existing `OutputCoordinator` remain controlling;
+  - compact collapsible menu-bar Health card plus a separate Diagnostics surface;
+  - optional local bounded persistence, corrupt-store quarantine, metadata-only export, clear-history action, and restart-safe copy of the newest saved summary;
+  - persistence remains opt-in and Restore Defaults returns it to off; pending paste verification is not persisted until its final disposition is known;
+  - imported-file transcription is isolated from live dictation-session health.
+- **Backend hardening:** one-pass sample validation + RMS assessment, explicit near-silence/capped/nonfinite quality, a thread-safe first-buffer callback using `OSAllocatedUnfairLock`, explicit browser-automation timeout state, and adversarial proof that a late script cannot resolve a checked continuation twice.
+- **Architecture cleanup during the pass:** Session Health state, reducer, presentation, store/history, Diagnostics UI, and tests were split into bounded files instead of leaving a new monolith.
+- **Count integrity:** adversarial audit retained **21 UI/UX + 21 interaction-loop + 23 backend/technical + 21 quality-of-life + 21 feature/capability improvements + WOW-01**. Each retained row maps to a distinct behavior or integration surface; tests/docs/files alone were not counted as improvements. Canonical evidence ledger: `docs/DEXDICTATE_UPLIFT_LEDGER_2026-09-15.md`.
+- **Validation:**
+  - `swift test`: **756 executed, 11 skipped, 0 failures**;
+  - `swift run VerificationRunner`: **77 checks, 0 failures**;
+  - strict SwiftLint on the new/reshaped Session Health production/test surfaces: **0 violations**;
+  - repository-wide `make lint`: still blocked by inherited absolute-path baseline behavior and historical lint debt; this pass did not represent that as a clean gate;
+  - `git diff --check`: required clean at final handoff after documentation reconciliation.
+- **Runtime proof deliberately not claimed:** installed microphone capture, live route churn/TCC, AppleScript automation against real running browsers, and human visual/accessibility acceptance. These remain separate runtime gates.
+- **Git / release state:** no stage, commit, push, install, package, release, reset, clean, or stash was performed by this pass.
+- **Next gate:** execute the installed-app microphone/route/browser/visual acceptance pass (PND-002 / UNK-002) before claiming runtime completion or permanent Git delivery.
+
+## Section 27. Cloud Stabilization Campaign (2026-12-09 / 2026-12-10)
+
+Branch `claude/dexdictate-cloud-stabilization-dojtn4` (draft PR #8 → `main`, not merged), based on
+MacBook checkpoint `161aa38` with `work/dexdictate-audio-hardening` `1fb52e4` merged. Full evidence,
+gates, rollback and acceptance procedure: `docs/CLOUD_STABILIZATION_HANDOFF.md`.
+
+### 27.1 Design decisions recorded
+- **Work token, not session ID, is the ownership authority.** `TranscriptionEngine.activeWorkToken` is
+  minted when a recording is accepted (or an import or manual retry starts) and retired by Stop. Every
+  async continuation checks `isCurrentWork(_:)`. Trigger presses during transcription only record
+  pending intent.
+- **Whisper requests are values with exactly-once outcomes.** `WhisperRequestOutcome` distinguishes
+  transcribed, busy, failed, cancelled and model-unavailable. Busy and failed are never treated as
+  silence. Requests are serialized because native `whisper_full` cannot be interrupted. Cancellation
+  delivers `.cancelled` immediately and lets native work drain. Params and prompt are allocated per
+  request.
+- **App-lifetime runtime.** `AppRuntime` (app target) owns controllers essential to runtime behavior
+  and bootstraps them idempotently at launch and onboarding completion. The popover is no longer a
+  prerequisite for captions, HUD, runtime flags, history persistence or settings observers.
+- **Leading silence trim stays disconnected** (onset clipping). The setting's copy says it has no effect.
+- **Packaging never installs implicitly and never deletes history.** `./build.sh --release` packages
+  only; install requires `--install`, `--user` or `--system`.
+- **Lint baseline counts are part of matching.** Shifted debt entries are refreshed (precedent
+  0c47bbb); new violations are fixed in code, never baselined.
+
+### 27.2 Not claimed
+MacBook runtime behavior, live words visible during speech, latency/accuracy/CPU/memory on matched
+hardware. See handoff "Remaining defects", including the pre-existing Nemotron tap-thread isolation
+risk.
+
