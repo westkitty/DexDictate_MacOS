@@ -8,13 +8,34 @@ microphone, no macOS UI). GitHub Actions `macos-latest` is the only compiler/tes
 | Gate | Status | Basis |
 |---|---|---|
 | CLOUD IMPLEMENTATION COMPLETE | **Yes, for the scope below** | Phases 1–9 and 11 implemented; Phase 10 has a procedure only (see "Measurements") |
-| MACOS CI VERIFIED | **Yes, on `026a5cb`** | lint + build-and-test success, run 48451945825; 781 tests, 11 skipped, 0 failures |
-| MACBOOK RUNTIME VERIFIED | **No** | Pre-install backup taken 2026-12-11 (below). Nothing installed. Live-provider tests did not run (build needs full Xcode) |
+| MACOS CI VERIFIED | **Yes, on `026a5cb`; latest head `f023d77` also green** | lint + build-and-test success, run 48451945825; 781 tests, 11 skipped, 0 failures |
+| MACBOOK RUNTIME VERIFIED | **No** | Pre-install backup taken 2026-12-11 (below). Nothing installed. Live-provider checks passed 10/0/0 via `LiveProviderProbe` (XCTest unavailable). On-screen captions in the installed app not tested |
 | PRODUCTION READY | **No** | Requires MacBook runtime acceptance first |
 
 **Live transcription is not claimed fixed.** Several real defects on the caption path were fixed
 (below). Whether words now appear while speaking on the installed app is unknown until the
 physical acceptance procedure is run.
+
+## Resume here (next session, on the MacBook)
+
+State at `f023d77`: all work is on `claude/dexdictate-cloud-stabilization-dojtn4` (draft PR #8),
+nothing merged, released or installed. The Mac has only Command Line Tools (no Xcode, no XCTest);
+use `LiveProviderProbe` with `DEXDICTATE_SKIP_ASSET_CATALOG=1` and `--manifest-cache none`.
+The local clone is `~/DexDictate-stabilization` (not `~/DexDictate_MacOS`); `~` contains an
+unrelated stray `Package.swift`, so never run `swift` from the home directory.
+
+1. **PERF-001 (open).** Run
+   `DEXDICTATE_SKIP_ASSET_CATALOG=1 swift run --manifest-cache none LiveProviderProbe --nemotron-compute-compare`.
+   If the warmed `pass2` on cpuOnly or cpuAndGPU has an rtf well under 1 and every chunk call well
+   under 2240 ms, with 0 word edits, propose (do not apply without approval) running the Nemotron
+   encoder off the Neural Engine plus a warm-up prediction at load. Otherwise keep the Neural
+   Engine and show a clear "live captions loading" status. Test with more than one clip before
+   claiming accuracy is unchanged.
+2. **Legacy files awaiting a decision:** `Assets.xcassets/dexdictatebanner.webp` (35 MB third copy
+   of the banner, unreferenced, inside the app's build inputs); unreferenced art in `assets/`; five
+   `assets/*.mp4` byte-identical to runtime videos. Remove only with approval.
+3. **Physical acceptance** (below) and installation (needs approval; backup is at
+   `~/DexDictate-backup-20261211T114558`).
 
 ## Exact revisions
 
