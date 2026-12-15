@@ -51,7 +51,11 @@ extension TranscriptionEngine {
         modified: Bool
     ) {
         guard pendingDeliveryID == deliveryID else { return }
+        let healthWasAwaitingVerification = sessionHealth.deliveryState == .pendingVerification
         applyDeliveryDecision(decision, modified: modified)
+        if healthWasAwaitingVerification {
+            recordTerminalSessionHealthIfEnabled()
+        }
     }
 
     /// Applies one delivery result to feedback and the single-slot undo record. Every result
@@ -66,6 +70,7 @@ extension TranscriptionEngine {
         modified: Bool,
         awaitingVerification: Bool = false
     ) {
+        recordSessionDelivery(decision.delivery, awaitingVerification: awaitingVerification)
         recordDictationUndoIfNeeded(decision, awaitingVerification: awaitingVerification)
 
         switch decision.delivery {

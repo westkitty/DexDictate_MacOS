@@ -366,7 +366,7 @@ struct QuickSettingsView: View {
 
                                 SettingToggleWithInfo(
                                     title: "Trim Leading/Trailing Silence",
-                                    info: "Removes silent audio from the beginning and end of each recording before sending it to Whisper. Reduces the chance of hallucinated words in the silent gaps and can marginally improve speed on short utterances.",
+                                    info: "Currently has no effect. Leading-silence trimming is disabled because its noise-floor estimate clipped the first words of hold-to-talk recordings; it stays off until it is redesigned with a pre-trigger calibration window. Trailing silence is still trimmed according to the Utterance End setting.",
                                     isOn: $settings.enableSilenceTrim
                                 )
                             }

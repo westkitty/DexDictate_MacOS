@@ -33,6 +33,17 @@ jobs:
       - name: SwiftLint gate regression test
         run: bash scripts/test_swiftlint_gate.sh
 
+      - name: Portable lint from a non-canonical checkout path
+        run: |
+          set -euo pipefail
+          COPY="$RUNNER_TEMP/dexdictate lint copy"
+          mkdir -p "$COPY"
+          rsync -a --exclude .build --exclude .git ./ "$COPY/"
+          bash "$COPY/scripts/swiftlint_portable.sh"
+
+      - name: Release packaging safety test
+        run: bash scripts/test_release_packaging_safety.sh
+
   build-and-test:
     runs-on: macos-latest
 

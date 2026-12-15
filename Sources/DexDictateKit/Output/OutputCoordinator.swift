@@ -98,6 +98,10 @@ public struct OutputCoordinator: OutputCoordinating {
         )
     }
 
+    public func cancelPendingDeliveries() {
+        ClipboardManager.cancelPendingPasteDispatches()
+    }
+
     /// Waits for activation (when needed) and inspects the focused context. Returns a
     /// `.copiedOnly` decision when the field looks sensitive, or `nil` to let `deliver`
     /// continue with normal insertion.

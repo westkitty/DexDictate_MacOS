@@ -74,7 +74,11 @@ public final class AudioRecorderService: ObservableObject {
             _onRawAudioBuffer = newValue
         }
     }
-
+    private let firstAudioBufferCallback = OSAllocatedUnfairLock<((Int, Double) -> Void)?>(initialState: nil)
+    public var onFirstAudioBuffer: ((Int, Double) -> Void)? {
+        get { firstAudioBufferCallback.withLock { $0 } }
+        set { firstAudioBufferCallback.withLock { $0 = newValue } }
+    }
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
     private var configChangeObserver: NSObjectProtocol?
@@ -981,6 +985,10 @@ public final class AudioRecorderService: ObservableObject {
                 self._accumulatedSamples.removeFirst(overflow)
             }
             self._accumulatedSamples.append(contentsOf: chunk)
+            if currentCount == 0 {
+                self.onFirstAudioBuffer?(frameLength, sampleRate)
+                Safety.log("AudioRecorderService: first audio buffer received — frames=\(frameLength), sampleRate=\(sampleRate)", category: .audio)
+            }
         }
 
         let rms = sqrt(sumSquares / Float(frameLength))

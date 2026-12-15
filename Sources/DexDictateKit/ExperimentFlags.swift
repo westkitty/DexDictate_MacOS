@@ -45,6 +45,9 @@ public struct ExperimentFlags {
     /// Default disabled for safe rollout; enable via feature flags or testing.
     public static var enablePreTriggerBuffer: Bool = false
 
+    /// Deliberately does NOT map `settings.enableSilenceTrim` onto `enableSilenceTrim`:
+    /// the leading trim heuristic clips speech onsets (see `enableSilenceTrim`). The
+    /// settings toggle is labelled as having no effect until that is redesigned.
     public static func applyRuntimeSettings(_ settings: AppSettings) {
         stopTailDelayMs = settings.utteranceEndPreset.stopTailDelayMs
         enableTrailingTrim = settings.enableTrailingTrimExperiment

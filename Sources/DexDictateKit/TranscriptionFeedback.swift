@@ -9,6 +9,10 @@ public enum TranscriptionFeedbackTone: Equatable {
 public enum TranscriptionFeedback: Equatable {
     case idle
     case noSpeechDetected
+    case captureFailed(reason: String)
+    /// The engine failed or was busy — distinct from `.noSpeechDetected` (a successful
+    /// transcription that produced no text).
+    case transcriptionFailed(reason: String)
     case nothingToDelete
     case deletedPreviousHistory
     case restoredPreviousHistory
@@ -28,6 +32,10 @@ public enum TranscriptionFeedback: Equatable {
             return ""
         case .noSpeechDetected:
             return "No speech detected"
+        case .captureFailed:
+            return "Capture failed"
+        case .transcriptionFailed:
+            return "Transcription failed"
         case .nothingToDelete:
             return "Nothing to remove"
         case .deletedPreviousHistory:
@@ -64,6 +72,10 @@ public enum TranscriptionFeedback: Equatable {
             return ""
         case .noSpeechDetected:
             return "DexDictate finished listening, but Whisper returned no usable text."
+        case .captureFailed(let reason):
+            return reason
+        case .transcriptionFailed(let reason):
+            return reason
         case .nothingToDelete:
             return "The destructive voice command was heard, but there was no history entry available to remove."
         case .deletedPreviousHistory:
@@ -105,7 +117,7 @@ public enum TranscriptionFeedback: Equatable {
         switch self {
         case .idle:
             return "circle"
-        case .noSpeechDetected:
+        case .noSpeechDetected, .captureFailed:
             return "waveform.badge.xmark"
         case .nothingToDelete:
             return "exclamationmark.arrow.trianglehead.counterclockwise"
@@ -119,7 +131,7 @@ public enum TranscriptionFeedback: Equatable {
             return "doc.on.doc"
         case .pastedToActiveApp, .pasteRequestedUnverified:
             return "doc.on.clipboard"
-        case .deliveryBlocked, .deliveryFailed:
+        case .deliveryBlocked, .deliveryFailed, .transcriptionFailed:
             return "exclamationmark.triangle"
         case .dictationUndone:
             return "arrow.uturn.backward.circle.fill"
@@ -132,8 +144,8 @@ public enum TranscriptionFeedback: Equatable {
         switch self {
         case .idle:
             return .neutral
-        case .noSpeechDetected, .nothingToDelete, .deletedPreviousHistory, .discardedCurrentUtterance,
-             .deliveryBlocked, .deliveryFailed, .dictationUndoUnavailable:
+        case .noSpeechDetected, .captureFailed, .transcriptionFailed, .nothingToDelete, .deletedPreviousHistory,
+             .discardedCurrentUtterance, .deliveryBlocked, .deliveryFailed, .dictationUndoUnavailable:
             return .warning
         case .restoredPreviousHistory, .savedToHistory, .copiedOnlySensitiveContext,
              .pastedToActiveApp, .dictationUndone:

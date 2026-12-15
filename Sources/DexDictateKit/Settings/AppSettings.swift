@@ -192,6 +192,10 @@ public class AppSettings: ObservableObject {
     /// When `true`, transcription history is saved to disk and restored on next launch.
     @AppStorage("persistHistory_v1") public var persistHistory: Bool = false
 
+    /// Opt-in local operational summaries for the Session Health Center. Entries deliberately
+    /// contain no transcript, audio, device identifier, focused-field, or app identity.
+    @AppStorage("persistSessionHealth_v1") public var persistSessionHealth: Bool = false
+
     /// When `true`, leading and trailing silence is trimmed from recordings before transcription.
     @AppStorage("enableSilenceTrim_v1") public var enableSilenceTrim: Bool = false
 
@@ -560,6 +564,7 @@ public class AppSettings: ObservableObject {
         animateFlavorTicker = true
         showDictationStats = false
         persistHistory = false
+        persistSessionHealth = false
         enableSilenceTrim = false
         pauseBrowserMediaDuringDictation = false
         selectedMenuBarIconIdentifier = ""
