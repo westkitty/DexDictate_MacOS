@@ -119,6 +119,9 @@ public final class TranscriptionEngine: ObservableObject {
     private let outputCoordinator: OutputCoordinating
     private let browserMediaController: BrowserMediaControlling
     private var activeBrowserMediaPauseSession: BrowserMediaPauseSession?
+    // Serialize media operations, not microphone start or capture stop.
+    private var browserMediaOperation: Task<Void, Never>?
+    private var audioCollectionNotice: Task<Void, Never>?
     public let vocabularyManager = VocabularyManager()
     private let commandProcessor = CommandProcessor()
     public let customCommandsManager = CustomCommandsManager()
@@ -320,6 +323,11 @@ public final class TranscriptionEngine: ObservableObject {
 
     public func stopSystem() {
         pendingStartRequest = false
+        currentSessionId = UUID()
+        stopTask?.cancel()
+        stopTask = nil
+        audioCollectionNotice?.cancel()
+        audioCollectionNotice = nil
         silenceTimeoutTask?.cancel()
         silenceTimeoutTask = nil
         silenceCountdown = nil
@@ -470,11 +478,6 @@ public final class TranscriptionEngine: ObservableObject {
         if down {
             stopTask?.cancel()
             stopTask = nil
-            currentSessionId = UUID()
-
-            // reset metrics
-            currentMetrics = MetricsSession()
-
             if state == .ready {
                 resultFeedback = .idle
                 startListening()
@@ -490,6 +493,7 @@ public final class TranscriptionEngine: ObservableObject {
             // the user released the trigger, cancel it — a hold that ended before recording
             // ever began shouldn't start one now.
             pendingStartRequest = false
+            guard state == .listening else { return }
             currentMetrics.t_trigger_up = Date()
             scheduleStop()
         }
@@ -581,6 +585,10 @@ public final class TranscriptionEngine: ObservableObject {
             Safety.log("startListening() BLOCKED — lifecycle rejected listening start from \(state)", category: .lifecycle)
             return
         }
+        // A queued trigger never changes the identity of the utterance being finished.
+        pendingStartRequest = false
+        currentSessionId = UUID()
+        currentMetrics = MetricsSession()
         statusText = NSLocalizedString("Listening...", comment: "Status: Listening")
         liveTranscript = ""
         resultFeedback = .idle
@@ -616,55 +624,44 @@ public final class TranscriptionEngine: ObservableObject {
             SoundPlayer.play(AppSettings.shared.selectedStartSound)
         }
 
-        // Pause browser media, then start the audio engine. Both steps run on the
-        // @MainActor Task (pauseIfNeeded is async; startRecordingAsync dispatches
-        // internally to audioQueue so there's no blocking here).
         let uid = AppSettings.shared.inputDeviceUID
-        let ctrl = browserMediaController
-        Task { [weak self] in
-            guard let self else { return }
-            let session = await ctrl.pauseIfNeeded()
-            self.activeBrowserMediaPauseSession = session
-            // Guard: state may have changed while awaiting pause (e.g. stopSystem()).
-            guard self.state == .listening else {
-                if let session { await ctrl.resume(session: session) }
-                self.activeBrowserMediaPauseSession = nil
-                return
-            }
-            self.audioService.startRecordingAsync(inputDeviceUID: uid) { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .failure(let error):
-                    Safety.log("ERROR: startListening() — audio engine failed: \(error) — resetting state to .ready")
-                    let userFacingMessage = self.userFacingAudioStartFailureMessage(for: error)
-                    let desc = userFacingMessage.lowercased()
-                    if desc.contains("permission") || desc.contains("unauthorized") {
-                        self.statusText = NSLocalizedString("Microphone access lost. Please check system preferences.", comment: "Status: Permission revoked during recording")
-                        self.permissionManager?.refreshPermissions()
-                    } else {
-                        self.statusText = userFacingMessage
-                    }
-                    self.resultFeedback = .idle
-                    self.pendingOutputTargetApplication = nil
-                    self.currentRecordingStartedAt = nil
-                    self.resumeActiveBrowserMediaSession()
-                    _ = self.applyLifecycle(.audioCaptureFailed, context: "audio start failure")
-                case .success(let report):
-                    Safety.log(
-                        "Audio engine started successfully — finalDecision=\(report.finalDecisionDescription), retries=\(report.retryCount), usedSystemDefault=\(report.usedSystemDefault)",
-                        category: .audio
-                    )
-                    self.recordAudioStart(report)
-                    if report.shouldClearStoredPreferredUID {
-                        AppSettings.shared.inputDeviceUID = ""
-                    }
-                    if report.usedSystemDefault {
-                        self.statusText = report.recoveryNotice
-                            ?? NSLocalizedString("Listening on System Default input.", comment: "Status: Fallback input")
-                    }
-                    Safety.log("Audio engine started successfully — accumulating audio until trigger release")
-                    self.startSilenceCountdownIfNeeded()
+        let sessionId = currentSessionId
+        // TCC/browser automation must never hold up microphone initialization.
+        requestBrowserMediaPause(for: sessionId)
+        audioService.startRecordingAsync(inputDeviceUID: uid) { [weak self] result in
+            guard let self, self.currentSessionId == sessionId, self.state == .listening else { return }
+            switch result {
+            case .failure(let error):
+                Safety.log("ERROR: startListening() — audio engine failed: \(error) — resetting state to .ready")
+                let userFacingMessage = self.userFacingAudioStartFailureMessage(for: error)
+                let desc = userFacingMessage.lowercased()
+                if desc.contains("permission") || desc.contains("unauthorized") {
+                    self.statusText = NSLocalizedString("Microphone access lost. Please check system preferences.", comment: "Status: Permission revoked during recording")
+                    self.permissionManager?.refreshPermissions()
+                } else {
+                    self.statusText = userFacingMessage
                 }
+                self.resultFeedback = .idle
+                self.pendingOutputTargetApplication = nil
+                self.currentRecordingStartedAt = nil
+                self.stopLiveProviderSessionIfNeeded()
+                self.resumeActiveBrowserMediaSession()
+                _ = self.applyLifecycle(.audioCaptureFailed, context: "audio start failure")
+            case .success(let report):
+                Safety.log(
+                    "Audio engine started successfully — finalDecision=\(report.finalDecisionDescription), retries=\(report.retryCount), usedSystemDefault=\(report.usedSystemDefault)",
+                    category: .audio
+                )
+                self.recordAudioStart(report)
+                if report.shouldClearStoredPreferredUID {
+                    AppSettings.shared.inputDeviceUID = ""
+                }
+                if report.usedSystemDefault {
+                    self.statusText = report.recoveryNotice
+                        ?? NSLocalizedString("Listening on System Default input.", comment: "Status: Fallback input")
+                }
+                Safety.log("Audio engine started successfully — accumulating audio until trigger release")
+                self.startSilenceCountdownIfNeeded()
             }
         }
     }
@@ -717,11 +714,30 @@ public final class TranscriptionEngine: ObservableObject {
         activeLiveProviderID = nil
     }
 
+    private func requestBrowserMediaPause(for sessionId: UUID) {
+        let previous = browserMediaOperation
+        let ctrl = browserMediaController
+        browserMediaOperation = Task { @MainActor [weak self] in
+            await previous?.value
+            guard self?.currentSessionId == sessionId, self?.state == .listening else { return }
+            guard let session = await ctrl.pauseIfNeeded() else { return }
+            guard let self, self.currentSessionId == sessionId, self.state == .listening else {
+                await ctrl.resume(session: session)
+                return
+            }
+            self.activeBrowserMediaPauseSession = session
+        }
+    }
+
     private func resumeActiveBrowserMediaSession() {
         guard let session = activeBrowserMediaPauseSession else { return }
         activeBrowserMediaPauseSession = nil
+        let previous = browserMediaOperation
         let ctrl = browserMediaController
-        Task { await ctrl.resume(session: session) }
+        browserMediaOperation = Task { @MainActor in
+            await previous?.value
+            await ctrl.resume(session: session)
+        }
     }
 
     private func userFacingAudioStartFailureMessage(for error: Error) -> String {
@@ -807,12 +823,33 @@ public final class TranscriptionEngine: ObservableObject {
         inputLevel = 0
         stopLiveProviderSessionIfNeeded()
 
-        // 1. Stop the audio engine and atomically collect the full utterance buffer.
-        // stopAndCollect() runs on audioQueue.sync — safe from @MainActor because
-        // audioQueue never dispatches back to main synchronously.
+        resumeActiveBrowserMediaSession()
         automaticRetryOriginalText = nil
+        let sessionId = currentSessionId
+        audioCollectionNotice?.cancel()
+        audioCollectionNotice = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, let self,
+                  self.currentSessionId == sessionId, self.state == .transcribing else { return }
+            let message = NSLocalizedString(
+                "Microphone is taking too long to finish. Check the input device.",
+                comment: "Audio capture stop delay"
+            )
+            self.statusText = message
+            self.liveTranscript = message
+            Safety.log("Dictation stage=audio_collection delayed beyond 5s", category: .audio)
+        }
 
-        let (rawSamples, sourceSampleRate) = audioService.stopAndCollect()
+        // Preserve audioQueue ordering without blocking the main actor behind Core Audio.
+        audioService.stopAndCollectAsync { [weak self] rawSamples, sourceSampleRate in
+            guard let self, self.currentSessionId == sessionId, self.state == .transcribing else { return }
+            self.audioCollectionNotice?.cancel()
+            self.audioCollectionNotice = nil
+            self.finishCollectedAudio(rawSamples, sourceSampleRate: sourceSampleRate, sessionId: sessionId)
+        }
+    }
+
+    private func finishCollectedAudio(_ rawSamples: [Float], sourceSampleRate: Double, sessionId: UUID) {
         currentMetrics.t_audio_stop = Date()
         currentMetrics.raw_samples = rawSamples.count
         lastCapturedUtterance = (rawSamples, sourceSampleRate)
@@ -828,9 +865,6 @@ public final class TranscriptionEngine: ObservableObject {
         // Immediate UI feedback to user that dictation was captured and is processing.
         self.liveTranscript = NSLocalizedString("Processing...", comment: "Status: Processing audio")
 
-        // Capture session token before leaving the main actor so we can detect stale
-        // sessions if the user starts a new recording while the worker is still running.
-        let sessionId = self.currentSessionId
         let capturedRawCount = rawSamples.count
 
         // Snapshot the flags this worker needs on the main actor before dispatching.
@@ -873,7 +907,7 @@ public final class TranscriptionEngine: ObservableObject {
                 guard let self else { return }
                 // Stale session check: if the user started a new session while the
                 // worker was running, discard this work.
-                guard self.currentSessionId == sessionId else {
+                guard self.currentSessionId == sessionId, self.state == .transcribing else {
                     Safety.log("stopListening() detached worker: stale session, discarding resampled audio", category: .transcription)
                     return
                 }
@@ -921,7 +955,7 @@ public final class TranscriptionEngine: ObservableObject {
             guard let self else { return }
             do {
                 let text = try await registry.moonshineProvider.transcribeBatch(samples: samples)
-                guard self.currentSessionId == sessionId else {
+                guard self.currentSessionId == sessionId, self.state == .transcribing else {
                     Safety.log("Command Mode — stale session, discarding Moonshine result", category: .transcription)
                     return
                 }
@@ -955,7 +989,7 @@ public final class TranscriptionEngine: ObservableObject {
     /// Whisper — unless `AppSettings.preferredPrimaryEngineID` pins a specific choice (set by
     /// picking an entry in the unified model list). `sessionId` — see `dispatchCommittedTranscription`.
     private func runPrimaryEngine(samples: [Float], sessionId: UUID) {
-        guard currentSessionId == sessionId else {
+        guard currentSessionId == sessionId, state == .transcribing else {
             Safety.log("runPrimaryEngine: stale session, discarding", category: .transcription)
             return
         }
@@ -981,7 +1015,7 @@ public final class TranscriptionEngine: ObservableObject {
             guard let self else { return }
             do {
                 let text = try await registry.parakeetProvider.transcribeBatch(samples: samples)
-                guard self.currentSessionId == sessionId else {
+                guard self.currentSessionId == sessionId, self.state == .transcribing else {
                     Safety.log("Parakeet: stale session, discarding result", category: .transcription)
                     return
                 }
@@ -989,7 +1023,7 @@ public final class TranscriptionEngine: ObservableObject {
                 self.handleTranscriptionResult(text)
             } catch {
                 Safety.log("Parakeet failed (\(error.localizedDescription)); falling back to Whisper", category: .transcription)
-                guard self.currentSessionId == sessionId else {
+                guard self.currentSessionId == sessionId, self.state == .transcribing else {
                     Safety.log("Parakeet fallback: stale session, discarding", category: .transcription)
                     return
                 }
@@ -1018,7 +1052,7 @@ public final class TranscriptionEngine: ObservableObject {
 
         // Wire up result handler before calling transcribe.
         whisperService.ontranscriptionComplete = { [weak self] text in
-            guard let self, self.currentSessionId == sessionId else {
+            guard let self, self.currentSessionId == sessionId, self.state == .transcribing else {
                 Safety.log("Whisper: stale session, discarding result", category: .transcription)
                 return
             }
@@ -1046,6 +1080,8 @@ public final class TranscriptionEngine: ObservableObject {
             return
         }
         guard applyLifecycle(.transcriptionStarted, context: "transcribeAudioFile") else { return }
+        currentSessionId = UUID()
+        let sessionId = currentSessionId
         beginDeliveryCycle()
         pendingImportedFileName = url.lastPathComponent
         importedFileResult = nil
@@ -1056,7 +1092,8 @@ public final class TranscriptionEngine: ObservableObject {
         activityPhase = .transcribing
 
         whisperService.ontranscriptionComplete = { [weak self] text in
-            self?.handleTranscriptionResult(text)
+            guard let self, self.currentSessionId == sessionId, self.state == .transcribing else { return }
+            self.handleTranscriptionResult(text)
         }
 
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -1064,7 +1101,7 @@ public final class TranscriptionEngine: ObservableObject {
                 let (samples, sampleRate) = try AudioFileImporter.loadSamples(from: url)
                 let whisperSamples = AudioResampler.resampleToWhisper(samples, fromRate: sampleRate)
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.currentSessionId == sessionId, self.state == .transcribing else { return }
                     self.lastCapturedUtterance = (samples, sampleRate)
                     if !self.whisperService.transcribeImportedFile(audioFrames: whisperSamples) {
                         Safety.log("transcribeAudioFile() — Whisper refused transcription; resetting to ready state")
@@ -1078,7 +1115,7 @@ public final class TranscriptionEngine: ObservableObject {
             } catch {
                 let errorMessage = error.localizedDescription
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.currentSessionId == sessionId, self.state == .transcribing else { return }
                     _ = self.applyLifecycle(.transcriptionCompleted, context: "audio file import error")
                     self.statusText = errorMessage
                     self.resultFeedback = .idle
@@ -1378,6 +1415,8 @@ public final class TranscriptionEngine: ObservableObject {
         guard applyLifecycle(.transcriptionStarted, context: "retryLastUtteranceInAccuracyMode") else {
             return
         }
+        currentSessionId = UUID()
+        let sessionId = currentSessionId
         beginDeliveryCycle()
 
         activityPhase = .retryingAccuracy
@@ -1391,7 +1430,8 @@ public final class TranscriptionEngine: ObservableObject {
         let whisperSamples = AudioResampler.resampleToWhisper(snapshot.rawSamples, fromRate: snapshot.sourceSampleRate)
 
         whisperService.ontranscriptionComplete = { [weak self] text in
-            self?.handleAccuracyRetryResult(
+            guard let self, self.currentSessionId == sessionId, self.state == .transcribing else { return }
+            self.handleAccuracyRetryResult(
                 text: text,
                 sourceHistoryItemID: snapshot.sourceHistoryItemID
             )
@@ -1459,9 +1499,11 @@ public final class TranscriptionEngine: ObservableObject {
         let whisperSamples = AudioResampler.resampleToWhisper(snapshot.samples, fromRate: snapshot.sampleRate)
         currentMetrics.t_whisper_submit = Date()
 
+        let sessionId = currentSessionId
         whisperService.ontranscriptionComplete = { [weak self] text in
-            self?.currentMetrics.t_whisper_done = Date()
-            self?.handleAutomaticAccuracyRetryResult(
+            guard let self, self.currentSessionId == sessionId, self.state == .transcribing else { return }
+            self.currentMetrics.t_whisper_done = Date()
+            self.handleAutomaticAccuracyRetryResult(
                 text: text,
                 originalText: originalText
             )
@@ -1585,9 +1627,15 @@ public final class TranscriptionEngine: ObservableObject {
         Safety.log("Lifecycle transition \(transition.from.rawValue) --\(event.rawValue)--> \(transition.to.rawValue) (\(context))", category: .lifecycle)
 
         if transition.to == .ready, pendingStartRequest {
-            pendingStartRequest = false
-            Safety.log("applyLifecycle — replaying trigger press that arrived while engine was busy (\(context))", category: .lifecycle)
-            startListening()
+            let completedSessionId = currentSessionId
+            // Let the prior caller finish clearing its status, output target and metrics first.
+            MainActorDispatch.async { [weak self] in
+                guard let self, self.currentSessionId == completedSessionId,
+                      self.state == .ready, self.pendingStartRequest else { return }
+                self.pendingStartRequest = false
+                Safety.log("applyLifecycle — replaying trigger press that arrived while engine was busy (\(context))", category: .lifecycle)
+                self.startListening()
+            }
         }
 
         return true
