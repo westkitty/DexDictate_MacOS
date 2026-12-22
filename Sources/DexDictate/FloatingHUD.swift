@@ -279,16 +279,19 @@ class FloatingHUDController: ObservableObject {
             .sink { [weak self] _ in self?.toastState.clear() }
 
         livePreviewCancellable = livePreviewController.$shouldShowCaptionSurface
-            .sink { [weak self] _ in self?.refreshVisibility() }
+            .sink { [weak self] wantsCaption in
+                // @Published sends in willSet; reading the property here returns the previous value.
+                self?.refreshVisibility(shouldShowCaptionSurface: wantsCaption)
+            }
     }
 
     /// The single entry point for every visibility decision — call whenever any input to
     /// `FloatingHUDVisibilityDecision` changes: the "Show Floating HUD" setting, the "Nano
     /// HUD" setting, or (via the subscription in `setup()`) Live Preview's own
     /// `shouldShowCaptionSurface`.
-    func refreshVisibility() {
+    func refreshVisibility(shouldShowCaptionSurface: Bool? = nil) {
         let settings = AppSettings.shared
-        let shouldShowCaption = livePreviewController?.shouldShowCaptionSurface ?? false
+        let shouldShowCaption = shouldShowCaptionSurface ?? livePreviewController?.shouldShowCaptionSurface ?? false
         let visible = FloatingHUDVisibilityDecision.isVisible(
             showFloatingHUD: settings.showFloatingHUD,
             shouldShowCaptionSurface: shouldShowCaption

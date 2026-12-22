@@ -12,7 +12,7 @@ struct DexDictateApp: App {
     @StateObject private var engine = TranscriptionEngine.shared
     @StateObject private var permissionManager = PermissionManager.shared
     @StateObject private var scanner = AudioDeviceScanner()
-    @StateObject private var profileManager = ProfileManager()
+    private var profileManager: ProfileManager { appDelegate.profileManager }
     @StateObject private var benchmarkCaptureController = BenchmarkCaptureWindowController()
     @StateObject private var settings = AppSettings.shared
     @StateObject private var menuBarIconController = MenuBarIconController.shared
@@ -20,16 +20,14 @@ struct DexDictateApp: App {
     @StateObject private var adaptiveBenchmarkController = AdaptiveBenchmarkController()
     @StateObject private var benchmarkResultsStore = BenchmarkResultsStore.shared
     
-    // HUD Controller
-    @StateObject private var hudController = FloatingHUDController()
-    // History Controller
-    @StateObject private var historyController = HistoryWindowController()
-    // Help Controller
-    @StateObject private var helpController = HelpWindowController()
+    // These controllers have an app lifetime even if the popover never opens.
+    private var hudController: FloatingHUDController { appDelegate.hudController }
+    private var historyController: HistoryWindowController { appDelegate.historyController }
+    private var helpController: HelpWindowController { appDelegate.helpController }
     // Settings Controller
     @StateObject private var settingsWindowController = SettingsWindowController()
     // Packet 14: display-only live preview, default off.
-    @StateObject private var livePreviewController = LivePreviewController()
+    private var livePreviewController: LivePreviewController { appDelegate.livePreviewController }
 
     init() {
         Safety.setupDirectories()
@@ -120,22 +118,11 @@ struct DexDictateApp: App {
                     settings.activeWhisperModelID = modelResolution.resolvedID
                 }
 
-                // UI controllers require SwiftUI-owned objects so they must be wired here
-                // (not in applicationDidFinishLaunching). Idempotent — safe on every open.
-                hudController.setup(
-                    engine: engine,
-                    profileManager: profileManager,
-                    livePreviewController: livePreviewController,
-                    onDetachHistory: { MainActorAction.run { historyController.show() } },
-                    onOpenHelp: { MainActorAction.run { helpController.show() } }
-                )
                 historyController.setup(engine: engine, vocabularyManager: engine.vocabularyManager)
                 adaptiveBenchmarkController.start(engine: engine)
                 // Packet 13: observes TranscriptionHistory (not TranscriptionEngine) for
                 // newly-committed transcripts. Idempotent — safe on every popover open.
                 SmartCleanupCoordinator.shared.start(history: engine.history)
-                // Packet 14: display-only live preview. Idempotent — safe on every popover open.
-                livePreviewController.start(engine: engine)
 
                 // Engine already running (started at launch). Nothing more to do.
                 // `engine.state` alone can't distinguish "launch startup is still in flight"
@@ -721,6 +708,12 @@ struct TriggerSegment: View {
 /// Handles early app-lifecycle callbacks.
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
+    let profileManager = ProfileManager()
+    let hudController = FloatingHUDController()
+    let historyController = HistoryWindowController()
+    let helpController = HelpWindowController()
+    let livePreviewController = LivePreviewController()
+
     /// Set synchronously the moment `startEngineAtLaunch()` is called — before any of its
     /// `await`s run. `DexDictateApp`'s popover `.onAppear` fallback checks this (not just
     /// `engine.state == .stopped`) before repeating the same bootstrap work, because
@@ -735,6 +728,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if terminateIfDuplicateInstance() { return }
         configureApplicationIcon()
+        configureLivePreview()
 
         if !AppSettings.shared.hasCompletedOnboarding {
             showOnboarding()
@@ -748,10 +742,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Starts the engine immediately at launch so the trigger works before the
-    /// user opens the menu bar popover for the first time.
-    /// UI-owned objects (hudController, historyController, etc.) are wired later
-    /// in .onAppear when SwiftUI has initialised them.
+    private func configureLivePreview() {
+        let engine = TranscriptionEngine.shared
+        historyController.setup(engine: engine, vocabularyManager: engine.vocabularyManager)
+        hudController.setup(
+            engine: engine,
+            profileManager: profileManager,
+            livePreviewController: livePreviewController,
+            onDetachHistory: { [weak self] in MainActorAction.run { self?.historyController.show() } },
+            onOpenHelp: { [weak self] in MainActorAction.run { self?.helpController.show() } }
+        )
+        livePreviewController.start(engine: engine)
+    }
+
+    /// Starts the engine before the user first opens the menu bar popover.
     private func startEngineAtLaunch() {
         didAttemptEngineStartAtLaunch = true
         let engine = TranscriptionEngine.shared
