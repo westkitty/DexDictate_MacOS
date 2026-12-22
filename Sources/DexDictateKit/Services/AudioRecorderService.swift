@@ -381,9 +381,7 @@ public final class AudioRecorderService: ObservableObject {
     }
 
     /// Queue capture teardown and sample collection behind any pending setup/recovery.
-    public func stopAndCollectAsync(
-        completion: @escaping @MainActor @Sendable ([Float], Double) -> Void
-    ) {
+    public func stopAndCollectAsync(completion: @escaping @MainActor @Sendable ([Float], Double) -> Void) {
         audioQueue.async { [weak self] in
             let capture = self?.collectOnAudioQueue() ?? (samples: [], sampleRate: 44100)
             MainActorDispatch.async { completion(capture.samples, capture.sampleRate) }
@@ -395,9 +393,7 @@ public final class AudioRecorderService: ObservableObject {
         isCaptureSessionActive = false
         activePreferredInputUID = ""
         activeInputUID = ""
-        MainActorDispatch.async { [weak self] in
-            self?.inputLevel = 0
-        }
+        MainActorDispatch.async { [weak self] in self?.inputLevel = 0 }
         return bufferQueue.sync {
             let samples = _accumulatedSamples
             _accumulatedSamples = []
