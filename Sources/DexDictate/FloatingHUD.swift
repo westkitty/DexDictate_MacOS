@@ -285,10 +285,7 @@ class FloatingHUDController: ObservableObject {
             }
     }
 
-    /// The single entry point for every visibility decision — call whenever any input to
-    /// `FloatingHUDVisibilityDecision` changes: the "Show Floating HUD" setting, the "Nano
-    /// HUD" setting, or (via the subscription in `setup()`) Live Preview's own
-    /// `shouldShowCaptionSurface`.
+    /// Refresh when persistent HUD, Nano HUD, or the live caption request changes.
     func refreshVisibility(shouldShowCaptionSurface: Bool? = nil) {
         let settings = AppSettings.shared
         let shouldShowCaption = shouldShowCaptionSurface ?? livePreviewController?.shouldShowCaptionSurface ?? false

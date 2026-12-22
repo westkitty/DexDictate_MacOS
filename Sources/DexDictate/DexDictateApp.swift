@@ -24,9 +24,7 @@ struct DexDictateApp: App {
     private var hudController: FloatingHUDController { appDelegate.hudController }
     private var historyController: HistoryWindowController { appDelegate.historyController }
     private var helpController: HelpWindowController { appDelegate.helpController }
-    // Settings Controller
     @StateObject private var settingsWindowController = SettingsWindowController()
-    // Packet 14: display-only live preview, default off.
     private var livePreviewController: LivePreviewController { appDelegate.livePreviewController }
 
     init() {
@@ -118,10 +116,8 @@ struct DexDictateApp: App {
                     settings.activeWhisperModelID = modelResolution.resolvedID
                 }
 
-                historyController.setup(engine: engine, vocabularyManager: engine.vocabularyManager)
                 adaptiveBenchmarkController.start(engine: engine)
-                // Packet 13: observes TranscriptionHistory (not TranscriptionEngine) for
-                // newly-committed transcripts. Idempotent — safe on every popover open.
+                // Observe committed transcripts; startup is idempotent.
                 SmartCleanupCoordinator.shared.start(history: engine.history)
 
                 // Engine already running (started at launch). Nothing more to do.
