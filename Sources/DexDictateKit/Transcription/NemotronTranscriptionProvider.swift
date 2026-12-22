@@ -124,8 +124,13 @@ public final class NemotronTranscriptionProvider: TranscriptionProvider, Streami
         // chaining this setup work as the first link of `pendingSessionTask` (see
         // `appendAudioBuffer(_:)`), not by a timing assumption.
         isSessionActive = true
+        let previous = pendingSessionTask
         pendingSessionTask = Task { [weak self] in
+            // A previous preview decode may still be unwinding after key-up.
+            await previous?.value
+            guard self?.sessionGeneration == myGeneration else { return }
             await manager.reset()
+            guard self?.sessionGeneration == myGeneration else { return }
             await manager.setPartialCallback { text in
                 // `self` is @MainActor-isolated; FluidAudio's `NemotronPartialCallback` is
                 // `@Sendable`, so this whole chain runs on the actor's own executor until the
@@ -186,6 +191,7 @@ public final class NemotronTranscriptionProvider: TranscriptionProvider, Streami
             guard let self, self.sessionGeneration == myGeneration else { return }
             do {
                 try await manager.appendAudio(bufferCopy)
+                guard self.sessionGeneration == myGeneration else { return }
                 try await manager.processBufferedAudio()
             } catch {
                 // Same staleness check as the partial-result callback above — without it, an
@@ -206,17 +212,9 @@ public final class NemotronTranscriptionProvider: TranscriptionProvider, Streami
         sessionGeneration &+= 1
         guard isSessionActive else { return }
         isSessionActive = false
-        let manager = self.manager
-        // Chain finish() after whatever's still pending, same as every buffer append does —
-        // otherwise a trailing in-flight appendAudio/processBufferedAudio call could still be
-        // running when finish() pads and processes the remainder, reintroducing the same
-        // out-of-order-actor-access defect appendAudioBuffer(_:) just fixed.
-        let previous = pendingSessionTask
-        pendingSessionTask = nil
-        Task {
-            await previous?.value
-            _ = try? await manager.finish()
-        }
+        // This provider is preview-only; the committed engine owns the final result.
+        // Keep the in-flight tail as the next reset's barrier, but do not run a
+        // padded final inference whose result would be discarded at key-up.
     }
 
     /// Deep-copies a tap buffer's sample data into an independently-owned `AVAudioPCMBuffer`,
