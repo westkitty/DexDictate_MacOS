@@ -6,10 +6,22 @@ public struct BrowserMediaPauseSession: Sendable {
     public struct BrowserEntry: Sendable {
         public let bundleIdentifier: String
         public let pausedCount: Int
+        public let needsCleanup: Bool
+
+        public init(bundleIdentifier: String, pausedCount: Int, needsCleanup: Bool = false) {
+            self.bundleIdentifier = bundleIdentifier
+            self.pausedCount = pausedCount
+            self.needsCleanup = needsCleanup
+        }
     }
     public let entries: [BrowserEntry]
+    public let leaseID: UUID
     public var hasPausedMedia: Bool { entries.contains { $0.pausedCount > 0 } }
-    public init(entries: [BrowserEntry]) { self.entries = entries }
+
+    public init(entries: [BrowserEntry], leaseID: UUID = UUID()) {
+        self.entries = entries
+        self.leaseID = leaseID
+    }
 }
 
 // MARK: - Protocol
@@ -40,31 +52,42 @@ public final class BrowserMediaPauseService: BrowserMediaControlling {
 
     static let pauseScript: String = """
         (function(){
-            var els = document.querySelectorAll('video,audio');
+            if (Date.now() >= __DEX_DEADLINE__ ||
+                /(^|[.])(zoom[.]us|teams[.]microsoft[.]com|meet[.]google[.]com|discord[.]com)$/i.test(location.hostname)) return 0;
+            var key = '__dexDictatePause_' + '__DEX_LEASE__';
+            var records = window[key] || (window[key] = []);
             var count = 0;
-            for (var i = 0; i < els.length; i++) {
-                var el = els[i];
-                if (!el.paused && !el.ended) {
-                    el.dataset.dexdictatePaused = 'true';
+            for (var el of document.querySelectorAll('video,audio')) {
+                if (Date.now() >= __DEX_DEADLINE__) break;
+                if (el.paused || el.ended || el.srcObject) continue;
+                try {
+                    var record = { el: el, src: el.currentSrc, time: 0, played: false };
                     el.pause();
+                    if (!el.paused) continue;
+                    record.time = el.currentTime;
+                    record.onPlay = (function(r) { return function() { r.played = true; }; })(record);
+                    el.addEventListener('play', record.onPlay, {once: true});
+                    records.push(record);
                     count++;
-                }
+                } catch (_) {}
             }
+            if (!records.length) delete window[key];
             return count;
         })()
         """
 
     static let resumeScript: String = """
         (function(){
-            var els = document.querySelectorAll('video,audio');
+            var key = '__dexDictatePause_' + '__DEX_LEASE__';
+            var records = window[key] || [];
+            delete window[key];
             var count = 0;
-            for (var i = 0; i < els.length; i++) {
-                var el = els[i];
-                if (el.dataset.dexdictatePaused === 'true') {
-                    delete el.dataset.dexdictatePaused;
-                    el.play();
-                    count++;
-                }
+            for (var r of records) {
+                var el = r.el;
+                el.removeEventListener('play', r.onPlay);
+                if (!el.isConnected || !el.paused || el.ended || el.srcObject || r.played ||
+                    el.currentSrc !== r.src || Math.abs(el.currentTime - r.time) > 0.25) continue;
+                try { Promise.resolve(el.play()).catch(function(){}); count++; } catch (_) {}
             }
             return count;
         })()
@@ -92,28 +115,37 @@ public final class BrowserMediaPauseService: BrowserMediaControlling {
             Safety.log("BrowserMediaPauseService: skipping pause — protected app is running", category: .audio)
             return nil
         }
+        let leaseID = UUID()
+        let deadline = Date().addingTimeInterval(1.4)
+        let deadlineMillis = Int64(deadline.timeIntervalSince1970 * 1000)
         var entries: [BrowserMediaPauseSession.BrowserEntry] = []
         for browser in Self.supportedBrowsers {
+            guard !Task.isCancelled, Date() < deadline, !isProtectedAppRunning() else { break }
             guard isBrowserRunning(bundleID: browser.bundleID) else { continue }
-            let count = await pauseMediaInBrowser(displayName: browser.displayName, bundleID: browser.bundleID)
-            entries.append(.init(bundleIdentifier: browser.bundleID, pausedCount: count))
+            let js = Self.pauseScript
+                .replacingOccurrences(of: "__DEX_LEASE__", with: leaseID.uuidString)
+                .replacingOccurrences(of: "__DEX_DEADLINE__", with: String(deadlineMillis))
+            let code = await scriptRunner(appleScriptForAllTabs(bundleID: browser.bundleID, js: js))
+            // An incomplete script may already have paused media in an earlier tab.
+            entries.append(.init(bundleIdentifier: browser.bundleID, pausedCount: max(0, code), needsCleanup: code < 0))
         }
         guard !entries.isEmpty else { return nil }
         let total = entries.reduce(0) { $0 + $1.pausedCount }
         if total > 0 {
             Safety.log("BrowserMediaPauseService: paused \(total) media element(s) across browsers", category: .audio)
         }
-        return BrowserMediaPauseSession(entries: entries)
+        return BrowserMediaPauseSession(entries: entries, leaseID: leaseID)
     }
 
     public func resume(session: BrowserMediaPauseSession) async {
-        guard session.hasPausedMedia else { return }
-        for entry in session.entries where entry.pausedCount > 0 {
+        for entry in session.entries where entry.pausedCount > 0 || entry.needsCleanup {
             guard let browser = Self.supportedBrowsers.first(where: { $0.bundleID == entry.bundleIdentifier }) else {
                 Safety.log("BrowserMediaPauseService: resume skipped unknown bundleID \(entry.bundleIdentifier)", category: .audio)
                 continue
             }
-            _ = await resumeMediaInBrowser(displayName: browser.displayName, bundleID: browser.bundleID)
+            guard isBrowserRunning(bundleID: browser.bundleID) else { continue }
+            let js = Self.resumeScript.replacingOccurrences(of: "__DEX_LEASE__", with: session.leaseID.uuidString)
+            _ = await scriptRunner(appleScriptForAllTabs(bundleID: browser.bundleID, js: js))
         }
     }
 
@@ -127,24 +159,6 @@ public final class BrowserMediaPauseService: BrowserMediaControlling {
         runningAppsProvider().contains { $0 == bundleID }
     }
 
-    private func pauseMediaInBrowser(displayName: String, bundleID: String) async -> Int {
-        let script = appleScriptForAllTabs(bundleID: bundleID, js: Self.pauseScript)
-        let count = await scriptRunner(script)
-        if count > 0 {
-            Safety.log("BrowserMediaPauseService: paused \(count) element(s) in \(displayName)", category: .audio)
-        }
-        return count
-    }
-
-    private func resumeMediaInBrowser(displayName: String, bundleID: String) async -> Int {
-        let script = appleScriptForAllTabs(bundleID: bundleID, js: Self.resumeScript)
-        let count = await scriptRunner(script)
-        if count > 0 {
-            Safety.log("BrowserMediaPauseService: resumed \(count) element(s) in \(displayName)", category: .audio)
-        }
-        return count
-    }
-
     private func appleScriptForAllTabs(bundleID: String, js: String) -> String {
         // Escape order matters: backslashes first, then newlines (AppleScript string
         // literals cannot span lines), then double-quotes.
@@ -155,18 +169,25 @@ public final class BrowserMediaPauseService: BrowserMediaControlling {
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\"", with: "\\\"")
         return """
+            if application id "\(bundleID)" is not running then return 0
             tell application id "\(bundleID)"
                 set totalCount to 0
+                set hadTabError to false
                 repeat with w in windows
                     repeat with t in tabs of w
                         try
-                            set tabResult to execute t javascript "\(escaped)"
+                            with timeout of 1 second
+                                set tabResult to execute t javascript "\(escaped)"
+                            end timeout
                             if class of tabResult is integer then
                                 set totalCount to totalCount + tabResult
                             end if
+                        on error
+                            set hadTabError to true
                         end try
                     end repeat
                 end repeat
+                if hadTabError then return -1
                 return totalCount
             end tell
             """
@@ -174,7 +195,7 @@ public final class BrowserMediaPauseService: BrowserMediaControlling {
 
     // MARK: - Default Script Runner
 
-    /// Runs an AppleScript string via `osascript` and returns the integer result (0 on any error).
+    /// Returns a nonnegative paused count, or -1 when a partial result is possible.
     /// Uses Process rather than NSAppleScript to avoid Swift bridging issues with
     /// NSAppleEventDescriptor value accessors on macOS 26 / Swift 6.
     nonisolated public static func defaultScriptRunner(_ script: String) async -> Int {
@@ -184,19 +205,30 @@ public final class BrowserMediaPauseService: BrowserMediaControlling {
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
                 process.arguments = ["-e", script]
                 let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
                 process.standardOutput = stdoutPipe
-                process.standardError = stderrPipe
+                process.standardError = FileHandle.nullDevice
                 do {
                     try process.run()
-                    process.waitUntilExit()
-                    let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                    let deadline = DispatchTime.now() + .milliseconds(1400)
+                    while process.isRunning && DispatchTime.now() < deadline {
+                        Thread.sleep(forTimeInterval: 0.01)
+                    }
+                    guard !process.isRunning else {
+                        process.terminate()
+                        continuation.resume(returning: -1)
+                        return
+                    }
+                    guard process.terminationStatus == 0 else {
+                        continuation.resume(returning: -1)
+                        return
+                    }
+                    let data = stdoutPipe.fileHandleForReading.readData(ofLength: 64)
                     let output = String(data: data, encoding: .utf8)?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    continuation.resume(returning: Int(output) ?? 0)
+                    continuation.resume(returning: Int(output) ?? -1)
                 } catch {
                     Safety.log("BrowserMediaPauseService: osascript launch failed — \(error)", category: .audio)
-                    continuation.resume(returning: 0)
+                    continuation.resume(returning: -1)
                 }
             }
         }

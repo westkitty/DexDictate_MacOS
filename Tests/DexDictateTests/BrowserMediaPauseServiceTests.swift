@@ -229,6 +229,33 @@ final class BrowserMediaPauseServiceTests: XCTestCase {
         XCTAssertTrue(session!.hasPausedMedia, "hasPausedMedia must be true because Brave paused media")
     }
 
+    func testUncertainPartialPauseAttemptsLeaseCleanup() async throws {
+        let scripts = LockedArray<String>()
+        let sut = BrowserMediaPauseService(
+            runningAppsProvider: { ["com.brave.Browser"] },
+            scriptRunner: { script in scripts.append(script); return -1 },
+            settingsProvider: { true }
+        )
+        let result = await sut.pauseIfNeeded()
+        let session = try XCTUnwrap(result)
+        XCTAssertEqual(session.entries.first?.needsCleanup, true)
+        XCTAssertFalse(session.hasPausedMedia)
+        await sut.resume(session: session)
+        XCTAssertEqual(scripts.values.count, 2)
+        XCTAssertTrue(scripts.values.allSatisfy { $0.contains(session.leaseID.uuidString) })
+    }
+
+    func testResumeSkipsBrowserThatClosedSincePause() async {
+        let scripts = Counter()
+        let sut = BrowserMediaPauseService(
+            runningAppsProvider: { [] },
+            scriptRunner: { _ in scripts.increment(); return 0 },
+            settingsProvider: { true }
+        )
+        await sut.resume(session: makeSession(entries: [("com.brave.Browser", 1)]))
+        XCTAssertEqual(scripts.count, 0)
+    }
+
     // MARK: - Invariant: Safari is not in supportedBrowsers
 
     func testSafariNotInSupportedBrowsers() {

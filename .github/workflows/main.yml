@@ -12,6 +12,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Install pinned SwiftLint
         run: |
@@ -38,6 +41,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Cache SwiftPM
         uses: actions/cache@v4
@@ -81,6 +87,29 @@ jobs:
         if: always()
         run: echo "codecov path is printed by swift test --show-codecov-path"
 
-      # NOTE: signing/notarization/packaging (build.sh --release, validate_release.sh)
-      # is intentionally NOT run in CI — it needs the local "DexDictate Development"
-      # signing identity. Release packaging is a local, credential-free manual step.
+      # CI assembles the arm64 bundle it just built. Installation and developer
+      # signing remain local; never supply a signing identity to GitHub Actions.
+      - name: Stage tested arm64 app bundle
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          source ./build.sh
+          validate_bundle_metadata
+          resolve_build_artifacts
+          assemble_bundle
+          test "$(lipo -archs "$BUNDLE/Contents/MacOS/DexDictate")" = arm64
+          test "$(lipo -archs "$BUNDLE/Contents/Helpers/VerificationRunner")" = arm64
+          plutil -lint "$BUNDLE/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :DexDictateCommit string $(git rev-parse HEAD)" "$BUNDLE/Contents/Info.plist"
+          mkdir -p "$RUNNER_TEMP/dexdictate-ci"
+          ditto -c -k --keepParent "$BUNDLE" "$RUNNER_TEMP/dexdictate-ci/DexDictate.zip"
+          (cd "$RUNNER_TEMP/dexdictate-ci"; shasum -a 256 DexDictate.zip > SHA256SUMS)
+          git rev-parse HEAD > "$RUNNER_TEMP/dexdictate-ci/commit.txt"
+
+      - name: Upload tested arm64 app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: dexdictate-ci-arm64
+          path: ${{ runner.temp }}/dexdictate-ci/
+          if-no-files-found: error
+          retention-days: 3

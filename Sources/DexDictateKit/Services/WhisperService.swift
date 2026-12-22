@@ -16,18 +16,8 @@ public class WhisperService: ObservableObject {
     @Published public private(set) var loadedDecodeProfileName: String?
     private var loadedDecodeProfile: ExperimentFlags.DecodeProfile = ExperimentFlags.whisperDecodeProfile
 
-    /// Tracks the current transcription's wrapping Swift `Task`. NOTE: cancelling this Task
-    /// (here or in `cancelTranscription()`) does NOT interrupt the underlying `whisper_full()`
-    /// C call — SwiftWhisper runs it synchronously on a background queue with no cancellation
-    /// hook, so it always runs to completion regardless, and its result still reaches
-    /// `ontranscriptionComplete` via the `WhisperDelegate` callbacks below (those aren't gated
-    /// by this Task's cancellation either). Protection against a stale/superseded result being
-    /// acted on relies entirely on the caller checking its own session id inside the
-    /// `ontranscriptionComplete` closure it installs (see `TranscriptionEngine.
-    /// runWhisperTranscription`) — not on anything in this class. If a second `transcribe()`
-    /// call arrives while a `whisper_full()` call is still genuinely in flight, SwiftWhisper
-    /// rejects it outright with `WhisperError.instanceBusy` (see the dedicated handling for
-    /// that case below); it does not queue or merge with the first call.
+    /// Cancelling the wrapping Task does not interrupt SwiftWhisper's C call.
+    /// Result delivery is generation-scoped and does not use delegate callbacks.
     private var transcriptionTask: Task<Void, Never>?
 
     /// Monotonically-increasing generation counter.  Each new transcription increments this
@@ -314,47 +304,31 @@ public class WhisperService: ObservableObject {
         let myGeneration = transcriptionGeneration
         let startedAt = Date()
 
+        let warmup = isWarmingUp
+        let completion = ontranscriptionComplete
         transcriptionTask = Task {
-            var didHandleError = false
+            let result: String
             do {
-                _ = try await whisper.transcribe(audioFrames: audioFrames)
+                let segments = try await whisper.transcribe(audioFrames: audioFrames)
+                result = segments.map { $0.text }.joined(separator: " ")
                 let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
                 Safety.log("Whisper transcribe completed in \(elapsedMs)ms", category: .transcription)
             } catch {
-                if !(error is CancellationError) {
-                    if case WhisperError.instanceBusy = error {
-                        // A prior transcribe() call's whisper_full() is still genuinely
-                        // running in the background — this request was rejected outright,
-                        // not queued or merged with it. Logged distinctly (rather than
-                        // folded into the generic error path below) so a real occurrence is
-                        // immediately diagnosable instead of looking like an ordinary
-                        // "transcription failed" error.
-                        Safety.log(
-                            "WARNING: Whisper rejected transcribe() — a previous call is still in flight (instanceBusy); delivering empty result for this request",
-                            category: .transcription
-                        )
-                    } else {
-                        Safety.log("ERROR: Whisper transcription failed: \(error)", category: .transcription)
-                    }
-                    didHandleError = true
-                    let myGen = myGeneration
-                    // Drive the engine back to ready via the empty-result path.
-                    MainActorDispatch.async { [weak self] in
-                        guard let self, self.transcriptionGeneration == myGen else { return }
-                        self.isTranscribing = false
-                        if self.isWarmingUp {
-                            self.isWarmingUp = false
-                            return
-                        }
-                        self.ontranscriptionComplete?("")
-                    }
+                if case WhisperError.instanceBusy = error {
+                    Safety.log("Whisper rejected transcribe(): previous call still in flight", category: .transcription)
+                } else if !(error is CancellationError) {
+                    Safety.log("ERROR: Whisper transcription failed: \(error)", category: .transcription)
                 }
+                result = ""
             }
-            // Clear isTranscribing for normal completion and CancellationError paths.
-            // Non-cancellation errors clear it in the MainActorDispatch block above.
-            if !didHandleError, self.transcriptionGeneration == myGeneration {
-                self.isTranscribing = false
+
+            guard self.transcriptionGeneration == myGeneration, !Task.isCancelled else { return }
+            self.isTranscribing = false
+            if warmup {
+                self.isWarmingUp = false
+                return
             }
+            completion?(result)
         }
         return true
     }
@@ -403,31 +377,8 @@ extension WhisperService: WhisperDelegate {
         // Handle partial results if needed
     }
     
-    nonisolated public func whisper(_ whisper: Whisper, didCompleteWithSegments segments: [Segment]) {
-        let text = segments.map { $0.text }.joined(separator: " ")
-        Safety.log("Whisper output: [REDACTED — \(text.count) chars]")
+    // The async call already supplies success/error to its own generation.
+    nonisolated public func whisper(_ whisper: Whisper, didCompleteWithSegments segments: [Segment]) {}
 
-        MainActorDispatch.async { [weak self] in
-            guard let self else { return }
-            if self.isWarmingUp {
-                self.isWarmingUp = false
-                Safety.log("Whisper warm-up complete", category: .transcription)
-                return
-            }
-            self.ontranscriptionComplete?(text)
-        }
-    }
-
-    nonisolated public func whisper(_ whisper: Whisper, didErrorWith error: Error) {
-        Safety.log("ERROR: Whisper delegate error: \(error)", category: .transcription)
-        MainActorDispatch.async { [weak self] in
-            guard let self else { return }
-            self.isTranscribing = false
-            if self.isWarmingUp {
-                self.isWarmingUp = false
-                return
-            }
-            self.ontranscriptionComplete?("")
-        }
-    }
+    nonisolated public func whisper(_ whisper: Whisper, didErrorWith error: Error) {}
 }

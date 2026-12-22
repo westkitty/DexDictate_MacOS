@@ -375,23 +375,29 @@ public final class AudioRecorderService: ObservableObject {
     }
 
     /// Stops the engine and returns all accumulated samples atomically.
-    /// Blocks the calling thread until the audioQueue drains — safe to call from @MainActor
-    /// because audioQueue never calls back to main synchronously (no deadlock risk).
+    /// Only callers that can safely block should use this synchronous compatibility API.
     public func stopAndCollect() -> (samples: [Float], sampleRate: Double) {
-        audioQueue.sync { [weak self] in
-            guard let self else { return ([], 44100) }
-            teardownEngineUnsafe()
-            isCaptureSessionActive = false
-            activePreferredInputUID = ""
-            activeInputUID = ""
-            MainActorDispatch.async { [weak self] in
-                self?.inputLevel = 0
-            }
-            return self.bufferQueue.sync {
-                let samples = self._accumulatedSamples
-                self._accumulatedSamples = []
-                return (samples, self.capturedSampleRate)
-            }
+        audioQueue.sync { collectOnAudioQueue() }
+    }
+
+    /// Queue capture teardown and sample collection behind any pending setup/recovery.
+    public func stopAndCollectAsync(completion: @escaping @MainActor @Sendable ([Float], Double) -> Void) {
+        audioQueue.async { [weak self] in
+            let capture = self?.collectOnAudioQueue() ?? (samples: [], sampleRate: 44100)
+            MainActorDispatch.async { completion(capture.samples, capture.sampleRate) }
+        }
+    }
+
+    private func collectOnAudioQueue() -> (samples: [Float], sampleRate: Double) {
+        teardownEngineUnsafe()
+        isCaptureSessionActive = false
+        activePreferredInputUID = ""
+        activeInputUID = ""
+        MainActorDispatch.async { [weak self] in self?.inputLevel = 0 }
+        return bufferQueue.sync {
+            let samples = _accumulatedSamples
+            _accumulatedSamples = []
+            return (samples, capturedSampleRate)
         }
     }
 
