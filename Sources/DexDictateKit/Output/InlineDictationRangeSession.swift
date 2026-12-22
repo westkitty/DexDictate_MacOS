@@ -49,9 +49,10 @@ struct InlineDictationRangeSession {
         let length = text.utf16.count
         guard range.location >= 0, range.length >= 0, range.location <= length,
               range.length <= length - range.location,
-              let bounds = Range(range, in: text),
-              (bounds.lowerBound == text.endIndex || text.indices.contains(bounds.lowerBound)),
-              (bounds.upperBound == text.endIndex || text.indices.contains(bounds.upperBound)) else { return nil }
+              let bounds = Range(range, in: text) else { return nil }
+        let lowerAligned = bounds.lowerBound == text.endIndex || text.indices.contains(bounds.lowerBound)
+        let upperAligned = bounds.upperBound == text.endIndex || text.indices.contains(bounds.upperBound)
+        guard lowerAligned, upperAligned else { return nil }
         return bounds
     }
 
