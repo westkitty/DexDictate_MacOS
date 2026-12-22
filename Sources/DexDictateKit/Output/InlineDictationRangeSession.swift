@@ -72,7 +72,8 @@ struct InlineDictationRangeSession {
             invalidate()
             return nil
         }
-        guard !newText.isEmpty, newText.utf16.count <= 8192, !(ownedText?.utf16.elementsEqual(newText.utf16) ?? false) else { return nil }
+        let alreadyOwned = ownedText?.utf16.elementsEqual(newText.utf16) ?? false
+        guard !newText.isEmpty, newText.utf16.count <= 8192, !alreadyOwned else { return nil }
 
         let prefix = zip(ownedText ?? "", newText).prefix(while: {
             String($0.0).utf16.elementsEqual(String($0.1).utf16)
