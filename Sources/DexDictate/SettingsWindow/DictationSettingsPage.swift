@@ -8,6 +8,7 @@ import DexDictateKit
 /// orphaned Input-card control with no home until Andrew assigned it during Packet 08.
 struct DictationSettingsPage: View {
     @ObservedObject private var settings = AppSettings.shared
+    @AppStorage(InlineDictationPreference.storageKey) private var inlineLivePreview = false
 
     var body: some View {
         ScrollView {
@@ -57,6 +58,12 @@ struct DictationSettingsPage: View {
                     info: "Shows a floating caption while you speak — it appears on its own the moment you start dictating and disappears when you're done, with no other setting required. Sourced from whichever engine \"Live Transcription\" (Settings → Models & Accuracy) resolved. Display-only — batch Whisper remains the only source of the text that actually gets inserted, and this never changes it. Requires Live Transcription to also be on, and a streaming-capable engine (Nemotron downloaded, or Apple Speech permission granted) to actually have words to show — otherwise the caption explains why instead of staying silently blank. \"Show Floating HUD\" (Settings → General) is a separate, always-on status window and has no effect on whether this caption appears.",
                     isOn: $settings.livePreviewEnabled
                 )
+                SettingToggleWithInfo(
+                    title: "Type live at the cursor (experimental)",
+                    info: "Uses the selected field instead of the floating preview when Live Transcription and Auto-Paste are on. If the field cannot safely accept the draft, the final result stays in History. No clipboard changes in this mode.",
+                    isOn: $inlineLivePreview
+                )
+                .disabled(!settings.livePreviewEnabled)
             }
             .padding(SurfaceTokens.settingsPagePadding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
