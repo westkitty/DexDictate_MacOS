@@ -270,7 +270,7 @@ final class HighlightToEnglishTests: XCTestCase {
         XCTAssertEqual(pasteboard.string(forType: .string), "mine")
     }
 
-    func testANewRequestReplacesAnUnfinishedOne() async throws {
+    func testASecondHighlightDoesNotCancelTheFirst() async throws {
         let translator = FakeTranslator()
         translator.respond = { lines in
             if lines == ["primero"] { try await Task.sleep(for: .milliseconds(200)) }
@@ -289,7 +289,7 @@ final class HighlightToEnglishTests: XCTestCase {
         await controller.translateSelection()
         await first.value
 
-        XCTAssertEqual(shown, ["en:segundo"])
+        XCTAssertEqual(Set(shown), ["en:primero", "en:segundo"])
     }
 
     func testLongSelectionsAreShortenedAndSaySo() async {

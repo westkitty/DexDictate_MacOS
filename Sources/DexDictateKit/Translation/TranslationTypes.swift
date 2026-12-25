@@ -92,7 +92,7 @@ public struct TranslationOutcome: Equatable, Sendable {
 /// What the small translation panel should show.
 public enum TranslationPresentation: Equatable {
     case working
-    /// Highlighted text, now in English. Stays until closed.
+    /// Highlighted text, now in English. Added to a list that stays until closed.
     case selection(text: String, timing: TranslationTiming, wasShortened: Bool)
     /// What was just pasted. Closes by itself.
     case pasted(text: String, timing: TranslationTiming)

@@ -11,7 +11,6 @@ public final class SelectionTranslationController {
     private let service: TranslationService
     private let reader: SelectedTextReader
     private var isReading = false
-    private var latestRequest = 0
 
     public convenience init() {
         self.init(service: .shared, reader: SelectedTextReader())
@@ -32,8 +31,6 @@ public final class SelectionTranslationController {
     func translateSelection(allowingCopy: Bool = true, reportsMissingText: Bool = true) async {
         // Overlapping reads could save each other's temporary clipboard contents.
         guard !isReading else { return }
-        latestRequest += 1
-        let request = latestRequest
         let startedAt = ContinuousClock.now
 
         let favourite = TranslationPreferences.speakLanguage
@@ -54,12 +51,11 @@ public final class SelectionTranslationController {
             service.presenter?(.working)
             let text = String(selection.prefix(Self.characterLimit))
             let outcome = try await service.translate(text, using: pair, startedAt: startedAt)
-            guard request == latestRequest else { return }
             service.presenter?(.selection(
                 text: outcome.text, timing: outcome.timing, wasShortened: text.count < selection.count
             ))
         } catch {
-            guard request == latestRequest, reportsMissingText || !(error is SelectionReadFailure) else { return }
+            guard reportsMissingText || !(error is SelectionReadFailure) else { return }
             service.presenter?(.message(error.localizedDescription))
         }
     }

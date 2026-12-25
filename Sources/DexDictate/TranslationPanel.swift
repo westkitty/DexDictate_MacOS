@@ -3,17 +3,28 @@ import DexDictateKit
 import SwiftUI
 
 /// Shows translations without ever taking keyboard focus, so the chat box stays ready for typing
-/// or the next dictation. Highlighted text has its own panel, which stays until it is closed;
-/// speaking a reply must not replace it.
+/// or the next dictation. Highlighted text is collected in its own panel, which stays until it is
+/// closed; speaking a reply must not replace it.
 @MainActor
 final class TranslationPanelController {
-    private let reading = TranslationPanelWindow()
-    private let notice = TranslationPanelWindow()
+    private let readingPanel = TranslationPanelWindow()
+    private let noticePanel = TranslationPanelWindow()
     private let shiftHighlightMonitor = ShiftHighlightMonitor()
+    private var readingList = TranslationReadingList()
+    private var readingTimer: Task<Void, Never>?
+    private var noticeTimer: Task<Void, Never>?
 
     func start() {
         TranslationService.shared.presenter = { [weak self] in self?.show($0) }
         shiftHighlightMonitor.start()
+        readingPanel.onClickElsewhere = { [weak self] in
+            // With translations in it, only the user closes this panel.
+            if self?.readingList.entries.isEmpty == true { self?.closeReading() }
+        }
+        readingPanel.onEscape = { [weak self] in self?.closeReading() }
+        noticePanel.onClickElsewhere = { [weak self] in self?.noticePanel.close() }
+        noticePanel.onEscape = { [weak self] in self?.noticePanel.close() }
+
         if UserDefaults.standard.bool(forKey: TranslationPreferences.speakKey)
             || UserDefaults.standard.bool(forKey: TranslationPreferences.selectionKey) {
             Task { await TranslationService.shared.refreshReadiness() }
@@ -23,54 +34,88 @@ final class TranslationPanelController {
     private func show(_ presentation: TranslationPresentation) {
         switch presentation {
         case .working, .selection:
-            reading.show(presentation, avoiding: nil)
-        case .message where reading.isWorking:
+            addToReadingList(presentation)
+        case .message where readingList.isWorking:
             // The highlighted text couldn't be translated, so this replaces "Translating…".
-            reading.show(presentation, avoiding: nil)
-        case .pasted, .message:
-            notice.show(presentation, avoiding: reading.visibleFrame)
+            addToReadingList(presentation)
+        case .pasted(let text, let timing):
+            showNotice(PastedTranslationView(text: text, timing: timing), for: 6)
+        case .message(let message):
+            showNotice(Text(message).fixedSize(horizontal: false, vertical: true), for: 8)
+        }
+    }
+
+    private func addToReadingList(_ presentation: TranslationPresentation) {
+        readingList.add(presentation)
+        showReadingList()
+
+        readingTimer?.cancel()
+        guard readingList.problem != nil else { return }
+        readingTimer = after(seconds: 8) { [weak self] in
+            guard let self else { return }
+            self.readingList.clearProblem()
+            if self.readingList.entries.isEmpty { self.closeReading() } else { self.showReadingList() }
+        }
+    }
+
+    private func showReadingList() {
+        readingPanel.show(ReadingListView(list: readingList) { [weak self] in self?.closeReading() })
+    }
+
+    private func closeReading() {
+        readingTimer?.cancel()
+        readingList = TranslationReadingList()
+        readingPanel.close()
+    }
+
+    private func showNotice(_ content: some View, for seconds: Double) {
+        noticePanel.show(content, avoiding: readingPanel.visibleFrame)
+        noticeTimer?.cancel()
+        noticeTimer = after(seconds: seconds) { [weak self] in self?.noticePanel.close() }
+    }
+
+    private func after(seconds: Double, _ action: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { action() }
         }
     }
 }
 
-/// One floating panel and the rules for when it goes away.
+/// One floating panel. Its owner decides what a click elsewhere or Esc does.
 @MainActor
 private final class TranslationPanelWindow {
+    var onClickElsewhere: (() -> Void)?
+    var onEscape: (() -> Void)?
     private var panel: NSPanel?
     private var dismissMonitor: Any?
-    private var autoDismiss: Task<Void, Never>?
-    private var presentation: TranslationPresentation?
-
-    var isWorking: Bool { presentation == .working }
 
     var visibleFrame: NSRect? {
         guard let panel, panel.isVisible else { return nil }
         return panel.frame
     }
 
-    func show(_ presentation: TranslationPresentation, avoiding other: NSRect?) {
-        let isUpdate = panel?.isVisible == true
+    func show(_ content: some View, avoiding other: NSRect? = nil) {
+        let previousFrame = visibleFrame
         let panel = panel ?? makePanel()
         self.panel = panel
-        self.presentation = presentation
 
-        let content = FirstClickHostingView(
-            rootView: TranslationPanelView(presentation: presentation, onClose: { [weak self] in self?.close() })
+        let hosting = FirstClickHostingView(
+            rootView: content
+                .padding(12)
+                .frame(width: 340, alignment: .leading)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         )
-        panel.contentView = content
-        panel.setContentSize(content.fittingSize)
-        place(panel, besidePointer: !isUpdate, avoiding: other)
+        panel.contentView = hosting
+        panel.setContentSize(hosting.fittingSize)
+        place(panel, replacing: previousFrame, avoiding: other)
         panel.orderFrontRegardless()
-
         installDismissMonitor()
-        scheduleAutoDismiss(for: presentation)
     }
 
-    private func close() {
-        autoDismiss?.cancel()
+    func close() {
         if let dismissMonitor { NSEvent.removeMonitor(dismissMonitor) }
         dismissMonitor = nil
-        presentation = nil
         panel?.orderOut(nil)
     }
 
@@ -90,16 +135,17 @@ private final class TranslationPanelWindow {
         return panel
     }
 
-    private func place(_ panel: NSPanel, besidePointer: Bool, avoiding other: NSRect?) {
+    /// A new panel opens beside the pointer. One that is already open keeps its top left corner,
+    /// so it stays where the user put it while it grows.
+    private func place(_ panel: NSPanel, replacing previous: NSRect?, avoiding other: NSRect?) {
         let size = panel.frame.size
         let pointer = NSEvent.mouseLocation
-        var origin = besidePointer
-            ? NSPoint(x: pointer.x + 12, y: pointer.y - size.height - 12)
-            : panel.frame.origin
+        var origin = previous.map { NSPoint(x: $0.minX, y: $0.maxY - size.height) }
+            ?? NSPoint(x: pointer.x + 12, y: pointer.y - size.height - 12)
         if let other, NSRect(origin: origin, size: size).intersects(other) {
             origin.y = other.minY - size.height - 8
         }
-        let anchor = besidePointer ? pointer : origin
+        let anchor = previous.map { NSPoint(x: $0.midX, y: $0.midY) } ?? pointer
         let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main
         if let visible = screen?.visibleFrame {
             origin.x = max(visible.minX + 8, min(origin.x, visible.maxX - size.width - 8))
@@ -110,9 +156,7 @@ private final class TranslationPanelWindow {
         panel.setFrameOrigin(origin)
     }
 
-    /// Esc closes the panel. A click elsewhere does too, except for highlighted text, which the
-    /// user closes. This only observes; the click and the key still reach the app they were
-    /// meant for.
+    /// This only observes; the click and the key still reach the app they were meant for.
     private func installDismissMonitor() {
         guard dismissMonitor == nil else { return }
         dismissMonitor = NSEvent.addGlobalMonitorForEvents(
@@ -120,26 +164,7 @@ private final class TranslationPanelWindow {
         ) { [weak self] event in
             let isKey = event.type == .keyDown
             guard !isKey || event.keyCode == 0x35 else { return }
-            MainActorAction.run {
-                guard let self else { return }
-                if !isKey, case .selection? = self.presentation { return }
-                self.close()
-            }
-        }
-    }
-
-    private func scheduleAutoDismiss(for presentation: TranslationPresentation) {
-        autoDismiss?.cancel()
-        let seconds: Double
-        switch presentation {
-        case .working, .selection: return
-        case .pasted: seconds = 6
-        case .message: seconds = 8
-        }
-        autoDismiss = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled else { return }
-            self?.close()
+            MainActorAction.run { isKey ? self?.onEscape?() : self?.onClickElsewhere?() }
         }
     }
 }
@@ -154,60 +179,100 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-private struct TranslationPanelView: View {
-    let presentation: TranslationPresentation
+/// Every translation since the panel was opened, newest at the bottom.
+private struct ReadingListView: View {
+    private static let maximumHeight: CGFloat = 360
+
+    let list: TranslationReadingList
     let onClose: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            switch presentation {
-            case .working:
+            if !list.entries.isEmpty {
+                ScrollView { entries }
+                    .defaultScrollAnchor(.bottom)
+                    .frame(height: entriesHeight)
+            }
+            if list.isWorking {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Translating…")
                 }
-            case .selection(let text, let timing, let wasShortened):
-                translation(text, timing: timing)
-                if wasShortened {
-                    Text("Only the first 5,000 characters were translated.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+            }
+            if let problem = list.problem {
+                Text(problem)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !list.entries.isEmpty {
                 HStack {
-                    Button("Copy") {
-                        TranscriptCopyAction.copy(text)
-                        onClose()
+                    if list.entries.count > 1 {
+                        Button("Copy All") {
+                            TranscriptCopyAction.copy(list.entries.map(\.text).joined(separator: "\n"))
+                        }
                     }
                     Spacer()
                     Button("Close", action: onClose)
                 }
                 .controlSize(.small)
-            case .pasted(let text, let timing):
-                translation(text, timing: timing)
-            case .message(let message):
-                Text(message)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
-        .frame(width: 340, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    @ViewBuilder
-    private func translation(_ text: String, timing: TranslationTiming) -> some View {
-        Text(timing.pair.targetName)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-        if text.count > 600 {
-            ScrollView { Text(text).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(height: 260)
-        } else {
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
+    private var entries: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(list.entries) { entry in
+                if entry.id != list.entries.first?.id { Divider() }
+                ReadingEntryView(entry: entry)
+            }
         }
-        Text(timing.summary)
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+        .frame(width: 316, alignment: .leading)
+    }
+
+    /// A scroll view has no height of its own, so it gets the list's height up to a limit.
+    private var entriesHeight: CGFloat {
+        min(NSHostingView(rootView: entries).fittingSize.height, Self.maximumHeight)
+    }
+}
+
+private struct ReadingEntryView: View {
+    let entry: TranslationReadingList.Entry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(entry.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if entry.wasShortened {
+                Text("Only the first 5,000 characters were translated.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Text(entry.timing.summary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Copy") { TranscriptCopyAction.copy(entry.text) }
+                    .controlSize(.mini)
+            }
+        }
+    }
+}
+
+private struct PastedTranslationView: View {
+    let text: String
+    let timing: TranslationTiming
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(timing.pair.targetName)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(text)
+                .lineLimit(12)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(timing.summary)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
     }
 }
