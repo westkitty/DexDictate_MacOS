@@ -93,9 +93,13 @@ public struct TranslationOutcome: Equatable, Sendable {
 public enum TranslationPresentation: Equatable {
     case working
     /// Highlighted text, now in English. Added to a list that stays until closed.
-    case selection(text: String, timing: TranslationTiming, wasShortened: Bool)
+    case selection(original: String, text: String, timing: TranslationTiming, wasShortened: Bool)
     /// What was just pasted. Closes by itself.
-    case pasted(text: String, timing: TranslationTiming)
+    case pasted(english: String, text: String, timing: TranslationTiming)
+    /// Still speaking. `translation` trails the English and is empty at first.
+    case live(english: String, translation: String, pair: TranslationPair)
+    /// The recording is over. A result, if there is one, follows straight away.
+    case liveEnded
     case message(String)
 }
 

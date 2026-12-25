@@ -4,7 +4,7 @@ import XCTest
 final class TranslationReadingListTests: XCTestCase {
     private func selection(_ text: String) -> TranslationPresentation {
         let timing = TranslationTiming(pair: .spanishToEnglish, characterCount: text.count, translationMs: 1, totalMs: 1)
-        return .selection(text: text, timing: timing, wasShortened: false)
+        return .selection(original: "es", text: text, timing: timing, wasShortened: false)
     }
 
     func testTranslationsAddUpInOrder() {

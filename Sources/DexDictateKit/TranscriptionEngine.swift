@@ -204,6 +204,7 @@ public final class TranscriptionEngine: ObservableObject {
     var currentOutputMode: DictationOutputMode = .dictate
     private var lastUtteranceOutputMode: DictationOutputMode = .dictate
     private(set) var listeningStoppedAt: ContinuousClock.Instant?
+    let liveTranslation = LiveTranslation()
 
     // MARK: - Metrics
     private struct MetricsSession {
@@ -623,7 +624,9 @@ public final class TranscriptionEngine: ObservableObject {
             liveTranscriptionEnabled: AppSettings.shared.liveTranscriptionEnabled
         )
         activeLiveProviderID = providerResolution.usesLiveStreaming ? providerResolution.selectedProviderID : nil
+        beginLiveTranslationIfNeeded()
         startLiveProviderSessionIfNeeded()
+        warmUpPrimaryEngine()
 
         if AppSettings.shared.playStartSound {
             SoundPlayer.play(AppSettings.shared.selectedStartSound)
@@ -697,6 +700,7 @@ public final class TranscriptionEngine: ObservableObject {
                 guard let self, self.state == .listening, self.currentSessionId == speakingSession else { return }
                 if self.inlineDeliveryRequested { self.inlineDraft?.preview(text) }
                 self.liveTranscript = text
+                self.liveTranslation.update(text)
             }
             provider.onFinalResult = nil
             provider.onError = { error in
@@ -984,6 +988,12 @@ public final class TranscriptionEngine: ObservableObject {
         guard !trimmed.isEmpty else { return false }
         let (processedText, command) = commandProcessor.process(trimmed, customCommands: customCommandsManager.commands)
         return command != .none || processedText != trimmed
+    }
+
+    private func warmUpPrimaryEngine() {
+        let pin = TranscriptionProviderID(rawValue: AppSettings.shared.preferredPrimaryEngineID)
+        guard pin == nil || pin == .parakeetTDT06Bv3 else { return }
+        transcriptionProviderRegistry.parakeetProvider.warmUpIfNeeded()
     }
 
     /// Primary dictation engine: Parakeet when its model is downloaded and healthy, otherwise
@@ -1675,6 +1685,7 @@ public final class TranscriptionEngine: ObservableObject {
 
         if transition.to == .ready || transition.to == .stopped { clearInlineDraft() }
         state = transition.to
+        updateLiveTranslation(for: transition.to)
         Safety.log("Lifecycle transition \(transition.from.rawValue) --\(event.rawValue)--> \(transition.to.rawValue) (\(context))", category: .lifecycle)
 
         if transition.to == .ready, pendingStartRequest {

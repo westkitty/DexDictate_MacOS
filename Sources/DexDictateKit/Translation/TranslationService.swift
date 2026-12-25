@@ -117,6 +117,14 @@ public final class TranslationService: ObservableObject {
         return TranslationOutcome(text: lines.joined(separator: "\n"), timing: timing)
     }
 
+    /// Translates words still being spoken. `nil` if that didn't work; nothing is recorded.
+    func preview(_ lines: [String], using pair: TranslationPair) async -> [String]? {
+        guard blockingFailure(for: pair) == nil else { return nil }
+        guard !lines.isEmpty else { return [] }
+        let result = try? await withTimeLimit { try await self.translator.translate(lines, using: pair) }
+        return result?.count == lines.count ? result : nil
+    }
+
     private static func milliseconds(_ duration: Duration) -> Int {
         Int(duration / .milliseconds(1))
     }

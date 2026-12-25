@@ -5,6 +5,7 @@ import Foundation
 public struct TranslationReadingList: Equatable {
     public struct Entry: Identifiable, Equatable {
         public let id = UUID()
+        public let original: String
         public let text: String
         public let timing: TranslationTiming
         public let wasShortened: Bool
@@ -26,14 +27,14 @@ public struct TranslationReadingList: Equatable {
         switch presentation {
         case .working:
             pending += 1
-        case .selection(let text, let timing, let wasShortened):
+        case .selection(let original, let text, let timing, let wasShortened):
             pending = max(0, pending - 1)
-            entries.append(Entry(text: text, timing: timing, wasShortened: wasShortened))
+            entries.append(Entry(original: original, text: text, timing: timing, wasShortened: wasShortened))
             entries = Array(entries.suffix(Self.entryLimit))
         case .message(let message):
             pending = max(0, pending - 1)
             problem = message
-        case .pasted:
+        case .pasted, .live, .liveEnded:
             break
         }
     }

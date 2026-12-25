@@ -157,7 +157,8 @@ final class SpeakToSpanishTests: XCTestCase {
         XCTAssertEqual(engine.history.items.first?.text, "es:Hello there")
         XCTAssertEqual(engine.history.items.first?.originalText, "Hello there")
         try await waitUntil { !shown.isEmpty }
-        guard case .pasted(let text, _)? = shown.first else { return XCTFail("Expected the Spanish and its timing") }
+        guard case .pasted(let english, let text, _)? = shown.first else { return XCTFail("Expected both languages") }
+        XCTAssertFalse(english.isEmpty)
         XCTAssertEqual(text, "es:Hello there")
     }
 
@@ -293,7 +294,7 @@ final class HighlightToEnglishTests: XCTestCase {
         }
         let service = TranslationService(translator: translator)
         var shown: [String] = []
-        service.presenter = { if case .selection(let text, _, _) = $0 { shown.append(text) } }
+        service.presenter = { if case .selection(_, let text, _, _) = $0 { shown.append(text) } }
         var selections = ["primero", "segundo"]
         let controller = SelectionTranslationController(service: service, reader: SelectedTextReader(
             isSensitive: { false }, accessibilitySelection: { selections.removeFirst() }, copySelection: { nil }
@@ -315,7 +316,7 @@ final class HighlightToEnglishTests: XCTestCase {
         XCTAssertNotNil(service.blockingFailure(for: .spanishToEnglish))
         translator.isReady = .ready
         var shown: [String] = []
-        service.presenter = { if case .selection(let text, _, _) = $0 { shown.append(text) } }
+        service.presenter = { if case .selection(_, let text, _, _) = $0 { shown.append(text) } }
         let controller = SelectionTranslationController(service: service, reader: SelectedTextReader(
             isSensitive: { false }, accessibilitySelection: { "Hola" }, copySelection: { nil }
         ))
@@ -328,7 +329,7 @@ final class HighlightToEnglishTests: XCTestCase {
     func testLongSelectionsAreShortenedAndSaySo() async {
         let service = TranslationService(translator: FakeTranslator())
         var wasShortened = false
-        service.presenter = { if case .selection(_, _, let shortened) = $0 { wasShortened = shortened } }
+        service.presenter = { if case .selection(_, _, _, let shortened) = $0 { wasShortened = shortened } }
         let long = String(repeating: "a", count: SelectionTranslationController.characterLimit + 1)
         let controller = SelectionTranslationController(service: service, reader: SelectedTextReader(
             isSensitive: { false }, accessibilitySelection: { long }, copySelection: { nil }

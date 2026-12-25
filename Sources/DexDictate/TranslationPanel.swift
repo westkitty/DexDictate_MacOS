@@ -13,6 +13,9 @@ final class TranslationPanelController {
     private var readingList = TranslationReadingList()
     private var readingTimer: Task<Void, Never>?
     private var noticeTimer: Task<Void, Never>?
+    private var isSpeaking = false
+    /// Esc hides the live text until the next recording.
+    private var isLiveHidden = false
 
     func start() {
         TranslationService.shared.presenter = { [weak self] in self?.show($0) }
@@ -22,8 +25,14 @@ final class TranslationPanelController {
             if self?.readingList.entries.isEmpty == true { self?.closeReading() }
         }
         readingPanel.onEscape = { [weak self] in self?.closeReading() }
-        noticePanel.onClickElsewhere = { [weak self] in self?.noticePanel.close() }
-        noticePanel.onEscape = { [weak self] in self?.noticePanel.close() }
+        noticePanel.onClickElsewhere = { [weak self] in
+            // Clicking into the chat box while speaking must not hide the live text.
+            if self?.isSpeaking == false { self?.noticePanel.close() }
+        }
+        noticePanel.onEscape = { [weak self] in
+            self?.isLiveHidden = self?.isSpeaking == true
+            self?.noticePanel.close()
+        }
 
         if UserDefaults.standard.bool(forKey: TranslationPreferences.speakKey)
             || UserDefaults.standard.bool(forKey: TranslationPreferences.selectionKey) {
@@ -38,8 +47,18 @@ final class TranslationPanelController {
         case .message where readingList.isWorking:
             // The highlighted text couldn't be translated, so this replaces "Translating…".
             addToReadingList(presentation)
-        case .pasted(let text, let timing):
-            showNotice(PastedTranslationView(text: text, timing: timing), for: 6)
+        case .live(let english, let translation, let pair):
+            isSpeaking = true
+            guard !isLiveHidden else { return }
+            showNotice(SpokenTranslationView(english: english, translation: translation, pair: pair), for: nil)
+        case .liveEnded:
+            isSpeaking = false
+            isLiveHidden = false
+            closeNotice(after: 1)
+        case .pasted(let english, let text, let timing):
+            showNotice(
+                SpokenTranslationView(english: english, translation: text, pair: timing.pair, timing: timing), for: 10
+            )
         case .message(let message):
             showNotice(Text(message).fixedSize(horizontal: false, vertical: true), for: 8)
         }
@@ -68,8 +87,14 @@ final class TranslationPanelController {
         readingPanel.close()
     }
 
-    private func showNotice(_ content: some View, for seconds: Double) {
+    /// `nil` keeps it open until something replaces or closes it.
+    private func showNotice(_ content: some View, for seconds: Double?) {
         noticePanel.show(content, avoiding: readingPanel.visibleFrame)
+        noticeTimer?.cancel()
+        if let seconds { closeNotice(after: seconds) }
+    }
+
+    private func closeNotice(after seconds: Double) {
         noticeTimer?.cancel()
         noticeTimer = after(seconds: seconds) { [weak self] in self?.noticePanel.close() }
     }
@@ -181,17 +206,13 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 
 /// Every translation since the panel was opened, newest at the bottom.
 private struct ReadingListView: View {
-    private static let maximumHeight: CGFloat = 360
-
     let list: TranslationReadingList
     let onClose: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !list.entries.isEmpty {
-                ScrollView { entries }
-                    .defaultScrollAnchor(.bottom)
-                    .frame(height: entriesHeight)
+                NewestLastScroller(maximumHeight: 360) { entries }
             }
             if list.isWorking {
                 HStack(spacing: 8) {
@@ -225,12 +246,22 @@ private struct ReadingListView: View {
                 ReadingEntryView(entry: entry)
             }
         }
-        .frame(width: 316, alignment: .leading)
+    }
+}
+
+/// Grows with its content up to a limit, then scrolls and stays at the end.
+private struct NewestLastScroller<Content: View>: View {
+    let maximumHeight: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView { sized }
+            .defaultScrollAnchor(.bottom)
+            .frame(height: min(NSHostingView(rootView: sized).fittingSize.height, maximumHeight))
     }
 
-    /// A scroll view has no height of its own, so it gets the list's height up to a limit.
-    private var entriesHeight: CGFloat {
-        min(NSHostingView(rootView: entries).fittingSize.height, Self.maximumHeight)
+    private var sized: some View {
+        content.frame(width: 316, alignment: .leading)
     }
 }
 
@@ -239,6 +270,11 @@ private struct ReadingEntryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            Text(entry.original)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
             Text(entry.text)
                 .fixedSize(horizontal: false, vertical: true)
             if entry.wasShortened {
@@ -258,21 +294,35 @@ private struct ReadingEntryView: View {
     }
 }
 
-private struct PastedTranslationView: View {
-    let text: String
-    let timing: TranslationTiming
+/// What the user is saying, or has just said, in both languages.
+private struct SpokenTranslationView: View {
+    let english: String
+    let translation: String
+    let pair: TranslationPair
+    /// Set once it has been pasted.
+    var timing: TranslationTiming?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(timing.pair.targetName)
+            section("English", english)
+            Divider()
+            section(pair.targetName, translation.isEmpty ? "…" : translation)
+            if let timing {
+                Text(timing.summary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func section(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            Text(text)
-                .lineLimit(12)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(timing.summary)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+            NewestLastScroller(maximumHeight: 130) {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

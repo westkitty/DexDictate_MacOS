@@ -53,7 +53,7 @@ public final class SelectionTranslationController {
             let text = String(selection.prefix(Self.characterLimit))
             let outcome = try await service.translate(text, using: pair, startedAt: startedAt)
             service.presenter?(.selection(
-                text: outcome.text, timing: outcome.timing, wasShortened: text.count < selection.count
+                original: text, text: outcome.text, timing: outcome.timing, wasShortened: text.count < selection.count
             ))
         } catch {
             guard reportsMissingText || !(error is SelectionReadFailure) else { return }

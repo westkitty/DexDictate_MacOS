@@ -32,6 +32,19 @@ extension TranscriptionEngine {
         return true
     }
 
+    func beginLiveTranslationIfNeeded() {
+        guard case .translate(let pair) = currentOutputMode else { return }
+        liveTranslation.begin(pair, using: translationService)
+    }
+
+    func updateLiveTranslation(for state: EngineState) {
+        switch state {
+        case .transcribing: liveTranslation.stopTranslating()
+        case .ready, .stopped: liveTranslation.end()
+        default: break
+        }
+    }
+
     /// Translates the finished English, then calls `commit` once. If the engine was stopped or
     /// moved on in the meantime, the late result is dropped so it can never paste.
     func translate(
@@ -50,7 +63,7 @@ extension TranscriptionEngine {
             do {
                 let outcome = try await service.translate(english, using: pair, startedAt: stoppedAt)
                 translation = .translated(outcome.text)
-                presentation = .pasted(text: outcome.text, timing: outcome.timing)
+                presentation = .pasted(english: english, text: outcome.text, timing: outcome.timing)
             } catch {
                 let reason = "\(error.localizedDescription) Nothing was pasted; your English is in History."
                 translation = .failed(reason: reason)
