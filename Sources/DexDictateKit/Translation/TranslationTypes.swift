@@ -19,15 +19,16 @@ public enum TranslationReadiness: Equatable, Sendable {
 }
 
 public enum TranslationFailure: LocalizedError, Equatable {
-    case needsDownload, unsupportedPair, unsupportedOS, timedOut, emptyResult
+    case needsDownload(TranslationPair), unsupportedPair(TranslationPair)
+    case unsupportedOS, timedOut, emptyResult
     case failed(String)
 
     public var errorDescription: String? {
         switch self {
-        case .needsDownload:
-            return "Spanish isn't downloaded. Open DexDictate Settings → Translation."
-        case .unsupportedPair:
-            return "This Mac can't translate between English and Spanish."
+        case .needsDownload(let pair):
+            return "\(TranslationLanguages.name(pair.otherLanguage)) isn't downloaded. Open DexDictate Settings → Translation."
+        case .unsupportedPair(let pair):
+            return "This Mac can't translate between English and \(TranslationLanguages.name(pair.otherLanguage))."
         case .unsupportedOS:
             return "Translation needs macOS 26 or later."
         case .timedOut:
@@ -39,11 +40,11 @@ public enum TranslationFailure: LocalizedError, Equatable {
         }
     }
 
-    init?(blocking readiness: TranslationReadiness) {
+    init?(blocking readiness: TranslationReadiness, for pair: TranslationPair) {
         switch readiness {
         case .ready: return nil
-        case .needsDownload: self = .needsDownload
-        case .unsupportedPair: self = .unsupportedPair
+        case .needsDownload: self = .needsDownload(pair)
+        case .unsupportedPair: self = .unsupportedPair(pair)
         case .unsupportedOS: self = .unsupportedOS
         }
     }
@@ -52,6 +53,8 @@ public enum TranslationFailure: LocalizedError, Equatable {
 /// Translates lines of text on this Mac. One result per input line, in the same order.
 @MainActor
 public protocol TextTranslating: AnyObject {
+    /// Identifiers of every language this Mac can translate, English included.
+    func supportedLanguages() async -> [String]
     func readiness(for pair: TranslationPair) async -> TranslationReadiness
     /// Loads the model early so the first real translation doesn't pay for it.
     func warmUp(_ pair: TranslationPair)
@@ -89,8 +92,10 @@ public struct TranslationOutcome: Equatable, Sendable {
 /// What the small translation panel should show.
 public enum TranslationPresentation: Equatable {
     case working
-    case english(text: String, timing: TranslationTiming, wasShortened: Bool)
-    case spanish(text: String, timing: TranslationTiming)
+    /// Highlighted text, now in English. Stays until closed.
+    case selection(text: String, timing: TranslationTiming, wasShortened: Bool)
+    /// What was just pasted. Closes by itself.
+    case pasted(text: String, timing: TranslationTiming)
     case message(String)
 }
 
@@ -99,6 +104,8 @@ public enum TranslationPresentation: Equatable {
 public enum TranslationPreferences {
     public static let speakKey = "translationSpeakSpanishEnabled"
     public static let selectionKey = "translationSelectionEnabled"
+    public static let languagesKey = "translationLanguages"
+    public static let speakLanguageKey = "translationSpeakLanguage"
     public static let speakShortcutKey = "translationSpeakShortcut"
     public static let selectionShortcutKey = "translationSelectionShortcut"
 
@@ -109,6 +116,18 @@ public enum TranslationPreferences {
 
     static var isSpeakEnabled: Bool { UserDefaults.standard.bool(forKey: speakKey) }
     static var isSelectionEnabled: Bool { UserDefaults.standard.bool(forKey: selectionKey) }
+
+    static var languages: [String] {
+        TranslationLanguages.parse(UserDefaults.standard.string(forKey: languagesKey) ?? "")
+    }
+
+    static var speakLanguage: String {
+        TranslationLanguages.speakLanguage(
+            chosen: UserDefaults.standard.string(forKey: speakLanguageKey) ?? "", among: languages
+        )
+    }
+
+    static var speakPair: TranslationPair { .speaking(into: speakLanguage) }
 
     /// `nil` means ⇧ + the dictation trigger, which follows the trigger if it changes.
     static var speakShortcut: AppSettings.UserShortcut? {
@@ -129,7 +148,7 @@ public enum TranslationPreferences {
     }
 
     static func reset() {
-        for key in [speakKey, selectionKey, speakShortcutKey, selectionShortcutKey] {
+        for key in [speakKey, selectionKey, languagesKey, speakLanguageKey, speakShortcutKey, selectionShortcutKey] {
             UserDefaults.standard.removeObject(forKey: key)
         }
     }

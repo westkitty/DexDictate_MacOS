@@ -10,13 +10,17 @@ final class AppleTextTranslator: TextTranslating {
     private var lastUsed: [TranslationPair: Date] = [:]
     private static let staysWarmFor: TimeInterval = 60
 
+    private func availability() -> LanguageAvailability {
+        if #available(macOS 26.4, *) { return LanguageAvailability(preferredStrategy: .lowLatency) }
+        return LanguageAvailability()
+    }
+
+    func supportedLanguages() async -> [String] {
+        await availability().supportedLanguages.map(\.minimalIdentifier)
+    }
+
     func readiness(for pair: TranslationPair) async -> TranslationReadiness {
-        let availability: LanguageAvailability
-        if #available(macOS 26.4, *) {
-            availability = LanguageAvailability(preferredStrategy: .lowLatency)
-        } else {
-            availability = LanguageAvailability()
-        }
+        let availability = availability()
         switch await availability.status(from: pair.sourceLanguage, to: pair.targetLanguage) {
         case .installed: return .ready
         case .supported: return .needsDownload
@@ -53,7 +57,7 @@ final class AppleTextTranslator: TextTranslating {
         } catch {
             // A failed session may stay unusable, so the next message gets a new one.
             sessions[pair] = nil
-            if TranslationError.notInstalled ~= error { throw TranslationFailure.needsDownload }
+            if TranslationError.notInstalled ~= error { throw TranslationFailure.needsDownload(pair) }
             throw TranslationFailure.failed(error.localizedDescription)
         }
     }
@@ -83,6 +87,7 @@ final class AppleTextTranslator: TextTranslating {
 /// Used on macOS versions without window-free translation.
 @MainActor
 final class UnavailableTextTranslator: TextTranslating {
+    func supportedLanguages() async -> [String] { [] }
     func readiness(for pair: TranslationPair) async -> TranslationReadiness { .unsupportedOS }
     func warmUp(_ pair: TranslationPair) {}
     func abandon(_ pair: TranslationPair) {}

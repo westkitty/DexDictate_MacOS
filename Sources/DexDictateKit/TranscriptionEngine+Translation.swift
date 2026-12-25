@@ -12,7 +12,7 @@ enum UtteranceTranslation: Equatable {
     }
 }
 
-/// "Speak → Spanish" glue, in its own file so `TranscriptionEngine.swift` doesn't grow further.
+/// Speak-to-translate glue, in its own file so `TranscriptionEngine.swift` doesn't grow further.
 extension TranscriptionEngine {
     /// Fixes the mode for the recording about to start. Returns `false`, before the user has
     /// said anything, when the last check showed that translation can't work.
@@ -42,7 +42,7 @@ extension TranscriptionEngine {
         let sessionId = currentSessionId
         let service = translationService
         let stoppedAt = listeningStoppedAt
-        statusText = NSLocalizedString("Translating…", comment: "Status: translating to Spanish")
+        statusText = NSLocalizedString("Translating…", comment: "Status: translating what was dictated")
 
         Task { @MainActor [weak self] in
             let translation: UtteranceTranslation
@@ -50,7 +50,7 @@ extension TranscriptionEngine {
             do {
                 let outcome = try await service.translate(english, using: pair, startedAt: stoppedAt)
                 translation = .translated(outcome.text)
-                presentation = .spanish(text: outcome.text, timing: outcome.timing)
+                presentation = .pasted(text: outcome.text, timing: outcome.timing)
             } catch {
                 let reason = "\(error.localizedDescription) Nothing was pasted; your English is in History."
                 translation = .failed(reason: reason)

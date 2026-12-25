@@ -150,7 +150,7 @@ public enum TranslationShortcutPolicy {
         trigger.modifiers & shift != 0
     }
 
-    /// The standard Speak → Spanish shortcut: ⇧ + whatever the dictation trigger is.
+    /// The standard Speak → Translate shortcut: ⇧ + whatever the dictation trigger is.
     public static func shiftedTrigger(_ trigger: AppSettings.UserShortcut) -> AppSettings.UserShortcut {
         var shortcut = trigger
         shortcut.modifiers |= shift
@@ -159,14 +159,15 @@ public enum TranslationShortcutPolicy {
     }
 
     /// What the dictation trigger should produce. `isEnabled` must be false once the user has
-    /// chosen a separate Speak → Spanish shortcut.
+    /// chosen a separate Speak → Translate shortcut.
     static func outputMode(
         trigger: AppSettings.UserShortcut,
         heldModifiers: UInt64,
-        isEnabled: Bool
+        isEnabled: Bool,
+        pair: TranslationPair = TranslationPreferences.speakPair
     ) -> DictationOutputMode {
         guard isEnabled, !triggerAlreadyUsesShift(trigger), heldModifiers & shift != 0 else { return .dictate }
-        return .translate(.englishToSpanish)
+        return .translate(pair)
     }
 
     /// Why `shortcut` can't be used for `action`, in words for the user; `nil` if it can.
@@ -188,7 +189,7 @@ public enum TranslationShortcutPolicy {
         if isSame(candidate, otherShortcut) {
             return action == .speak
                 ? "Highlight → English already uses that. Choose something different."
-                : "Speak → Spanish already uses that. Choose something different."
+                : "Speak → Translate already uses that. Choose something different."
         }
         guard let key = candidate.keyCode else { return nil }
         if candidate.modifiers == command, key == Key.copy || key == Key.paste {

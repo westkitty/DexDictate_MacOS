@@ -89,8 +89,8 @@ final class TranslationPanelController {
         autoDismiss?.cancel()
         let seconds: Double
         switch presentation {
-        case .working, .english: return
-        case .spanish: seconds = 6
+        case .working, .selection: return
+        case .pasted: seconds = 6
         case .message: seconds = 8
         }
         autoDismiss = Task { [weak self] in
@@ -123,8 +123,8 @@ private struct TranslationPanelView: View {
                     ProgressView().controlSize(.small)
                     Text("Translating…")
                 }
-            case .english(let text, let timing, let wasShortened):
-                translation(text, label: "English", timing: timing)
+            case .selection(let text, let timing, let wasShortened):
+                translation(text, timing: timing)
                 if wasShortened {
                     Text("Only the first 5,000 characters were translated.")
                         .font(.caption)
@@ -139,8 +139,8 @@ private struct TranslationPanelView: View {
                     Button("Close", action: onClose)
                 }
                 .controlSize(.small)
-            case .spanish(let text, let timing):
-                translation(text, label: "Spanish", timing: timing)
+            case .pasted(let text, let timing):
+                translation(text, timing: timing)
             case .message(let message):
                 Text(message)
                     .fixedSize(horizontal: false, vertical: true)
@@ -152,8 +152,8 @@ private struct TranslationPanelView: View {
     }
 
     @ViewBuilder
-    private func translation(_ text: String, label: String, timing: TranslationTiming) -> some View {
-        Text(label)
+    private func translation(_ text: String, timing: TranslationTiming) -> some View {
+        Text(timing.pair.targetName)
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
         if text.count > 600 {

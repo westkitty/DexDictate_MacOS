@@ -241,9 +241,9 @@ final class InputMonitor {
         case .began(.speak):
             MainActorDispatch.async { [weak self] in
                 if isHoldToTalk {
-                    self?.engine?.handleTrigger(down: true, mode: .translate(.englishToSpanish))
+                    self?.engine?.handleTrigger(down: true, mode: .translate(TranslationPreferences.speakPair))
                 } else {
-                    self?.engine?.toggleListening(mode: .translate(.englishToSpanish))
+                    self?.engine?.toggleListening(mode: .translate(TranslationPreferences.speakPair))
                 }
             }
         case .ended(.speak) where isHoldToTalk:

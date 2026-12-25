@@ -9,11 +9,15 @@ final class FakeTranslator: TextTranslating {
     private(set) var requests: [[String]] = []
     private(set) var abandonedPairs: [TranslationPair] = []
 
+    private(set) var pairs: [TranslationPair] = []
+
+    func supportedLanguages() async -> [String] { ["en", "en-GB", "es", "fr"] }
     func readiness(for pair: TranslationPair) async -> TranslationReadiness { isReady }
     func warmUp(_ pair: TranslationPair) {}
     func abandon(_ pair: TranslationPair) { abandonedPairs.append(pair) }
     func translate(_ lines: [String], using pair: TranslationPair) async throws -> [String] {
         requests.append(lines)
+        pairs.append(pair)
         return try await respond(lines)
     }
 }
@@ -57,7 +61,7 @@ final class TranslationServiceTests: XCTestCase {
 
         await service.refreshReadiness()
 
-        XCTAssertEqual(service.blockingFailure(for: .englishToSpanish), .needsDownload)
+        XCTAssertEqual(service.blockingFailure(for: .englishToSpanish), .needsDownload(.englishToSpanish))
     }
 
     private func assertFailure(_ expected: TranslationFailure, from service: TranslationService) async {
@@ -138,7 +142,7 @@ final class SpeakToSpanishTests: XCTestCase {
         XCTAssertEqual(engine.history.items.first?.text, "es:Hello there")
         XCTAssertEqual(engine.history.items.first?.originalText, "Hello there")
         try await waitUntil { !shown.isEmpty }
-        guard case .spanish(let text, _)? = shown.first else { return XCTFail("Expected the Spanish and its timing") }
+        guard case .pasted(let text, _)? = shown.first else { return XCTFail("Expected the Spanish and its timing") }
         XCTAssertEqual(text, "es:Hello there")
     }
 
@@ -274,7 +278,7 @@ final class HighlightToEnglishTests: XCTestCase {
         }
         let service = TranslationService(translator: translator)
         var shown: [String] = []
-        service.presenter = { if case .english(let text, _, _) = $0 { shown.append(text) } }
+        service.presenter = { if case .selection(let text, _, _) = $0 { shown.append(text) } }
         var selections = ["primero", "segundo"]
         let controller = SelectionTranslationController(service: service, reader: SelectedTextReader(
             isSensitive: { false }, accessibilitySelection: { selections.removeFirst() }, copySelection: { nil }
@@ -291,7 +295,7 @@ final class HighlightToEnglishTests: XCTestCase {
     func testLongSelectionsAreShortenedAndSaySo() async {
         let service = TranslationService(translator: FakeTranslator())
         var wasShortened = false
-        service.presenter = { if case .english(_, _, let shortened) = $0 { wasShortened = shortened } }
+        service.presenter = { if case .selection(_, _, let shortened) = $0 { wasShortened = shortened } }
         let long = String(repeating: "a", count: SelectionTranslationController.characterLimit + 1)
         let controller = SelectionTranslationController(service: service, reader: SelectedTextReader(
             isSensitive: { false }, accessibilitySelection: { long }, copySelection: { nil }

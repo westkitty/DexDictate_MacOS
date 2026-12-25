@@ -1,7 +1,8 @@
 import Foundation
 
-/// The Highlight → English shortcut: read the highlighted Spanish, translate it, show the English. Independent of the
-/// dictation engine, so it works while a recording is being transcribed.
+/// The Highlight → English shortcut: read the highlighted text, work out which added language it
+/// is, show the English. Independent of the dictation engine, so it works while a recording is
+/// being transcribed.
 @MainActor
 public final class SelectionTranslationController {
     public static let shared = SelectionTranslationController()
@@ -28,20 +29,26 @@ public final class SelectionTranslationController {
         let request = latestRequest
         let startedAt = ContinuousClock.now
 
-        if let failure = service.blockingFailure(for: .spanishToEnglish) {
-            service.presenter?(.message(failure.localizedDescription))
-            await service.refreshReadiness()
-            return
-        }
-        service.warmUp(.spanishToEnglish)
+        let favourite = TranslationPreferences.speakLanguage
+        // The likeliest language loads while the text is being read.
+        if service.blockingFailure(for: .reading(favourite)) == nil { service.warmUp(.reading(favourite)) }
 
         do {
             let selection = try await readSelection()
+            let language = TranslationLanguages.detect(
+                selection, among: TranslationPreferences.languages, favouring: favourite
+            )
+            let pair = TranslationPair.reading(language)
+            if let failure = service.blockingFailure(for: pair) {
+                service.presenter?(.message(failure.localizedDescription))
+                await service.refreshReadiness()
+                return
+            }
             service.presenter?(.working)
             let text = String(selection.prefix(Self.characterLimit))
-            let outcome = try await service.translate(text, using: .spanishToEnglish, startedAt: startedAt)
+            let outcome = try await service.translate(text, using: pair, startedAt: startedAt)
             guard request == latestRequest else { return }
-            service.presenter?(.english(
+            service.presenter?(.selection(
                 text: outcome.text, timing: outcome.timing, wasShortened: text.count < selection.count
             ))
         } catch {

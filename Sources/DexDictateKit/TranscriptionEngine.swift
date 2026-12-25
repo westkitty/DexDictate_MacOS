@@ -196,7 +196,7 @@ public final class TranscriptionEngine: ObservableObject {
     /// since a hold that was released before recording ever started shouldn't start one now.
     private var pendingStartRequest = false
 
-    // Speak → Spanish state, used by TranscriptionEngine+Translation.swift.
+    // Speak-to-translate state, used by TranscriptionEngine+Translation.swift.
     var translationService = TranslationService.shared
     /// What the next recording should produce; a queued press keeps its own mode here.
     var requestedOutputMode: DictationOutputMode = .dictate

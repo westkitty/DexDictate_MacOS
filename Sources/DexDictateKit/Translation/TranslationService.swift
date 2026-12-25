@@ -6,6 +6,8 @@ public final class TranslationService: ObservableObject {
     public static let shared = TranslationService()
 
     @Published public private(set) var readiness: [TranslationPair: TranslationReadiness] = [:]
+    /// Every language that can be paired with English on this Mac.
+    @Published public private(set) var supportedLanguages: [String] = []
     /// Newest first. Holds numbers only, never the translated text.
     @Published public private(set) var recentTimings: [TranslationTiming] = []
 
@@ -29,15 +31,29 @@ public final class TranslationService: ObservableObject {
     }
 
     public func refreshReadiness() async {
-        for pair in [TranslationPair.englishToSpanish, .spanishToEnglish] {
-            readiness[pair] = await translator.readiness(for: pair)
+        for language in TranslationPreferences.languages {
+            for pair in [TranslationPair.speaking(into: language), .reading(language)] {
+                readiness[pair] = await translator.readiness(for: pair)
+            }
         }
+    }
+
+    public func loadSupportedLanguages() async {
+        supportedLanguages = await translator.supportedLanguages().filter { !TranslationLanguages.isEnglish($0) }
+    }
+
+    /// Whether `language` works in both directions. `nil` until it has been checked.
+    public func readiness(of language: String) -> TranslationReadiness? {
+        guard let speaking = readiness[.speaking(into: language)], let reading = readiness[.reading(language)] else {
+            return nil
+        }
+        return speaking == .ready ? reading : speaking
     }
 
     /// Why a translation can't start right now, from the last check. `nil` if it can, or if
     /// nothing has been checked yet.
     func blockingFailure(for pair: TranslationPair) -> TranslationFailure? {
-        readiness[pair].flatMap(TranslationFailure.init(blocking:))
+        readiness[pair].flatMap { TranslationFailure(blocking: $0, for: pair) }
     }
 
     func warmUp(_ pair: TranslationPair) {
@@ -61,7 +77,7 @@ public final class TranslationService: ObservableObject {
         do {
             translated = try await withTimeLimit { try await self.translator.translate(source, using: pair) }
         } catch {
-            if (error as? TranslationFailure) == .needsDownload { readiness[pair] = .needsDownload }
+            if (error as? TranslationFailure) == .needsDownload(pair) { readiness[pair] = .needsDownload }
             if (error as? TranslationFailure) == .timedOut { translator.abandon(pair) }
             throw error
         }
