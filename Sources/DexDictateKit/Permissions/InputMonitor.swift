@@ -29,6 +29,7 @@ final class InputMonitor {
     private let undoEligibilitySnapshot: DictationUndoEligibilitySnapshot
     /// Keeps a held or hammered ⌃⌥⌘Z from queueing one "nothing to undo" notice per event.
     private let undoUnavailableRateLimiter = UndoUnavailableNoticeRateLimiter()
+    private var translationShortcuts = TranslationShortcutTracker()
 
     /// True after a successful `CGEvent.tapCreate`. Readable from the main actor
     /// immediately after `start()` returns to determine whether to set engine state
@@ -87,6 +88,11 @@ final class InputMonitor {
                     return Unmanaged.passUnretained(event)
                 }
 
+                // The user is recording a new shortcut: let the recorder see everything.
+                if ShortcutCaptureGate.isRecordingShortcut {
+                    return Unmanaged.passUnretained(event)
+                }
+
                 let undoDisposition = UndoShortcutEventPolicy.handle(
                     input: UndoShortcutEventInput(
                         type: type,
@@ -112,7 +118,7 @@ final class InputMonitor {
                 }
 
                 let shortcut = AppSettings.shared.userShortcut
-                if monitor.handledTranslateSelection(type: type, event: event, trigger: shortcut) { return nil }
+                if monitor.handledTranslationShortcut(type: type, event: event, trigger: shortcut) { return nil }
                 var match = false
                 var isDown = false
 
@@ -157,7 +163,7 @@ final class InputMonitor {
                     let outputMode = TranslationShortcutPolicy.outputMode(
                         trigger: shortcut,
                         heldModifiers: event.flags.rawValue,
-                        isEnabled: TranslationPreferences.isSpeakEnabled
+                        isEnabled: TranslationPreferences.isSpeakEnabled && TranslationPreferences.speakShortcut == nil
                     )
                     Safety.log("Trigger matched — mode=\(mode) isDown=\(isDown)", category: .input)
 
@@ -217,25 +223,33 @@ final class InputMonitor {
         }
     }
 
-    /// Starts a selection translation for ⌃⌥T. Returns `true` when the key press was used.
-    private func handledTranslateSelection(
+    /// Handles the user's own translation shortcuts. Returns `true` when the event was used.
+    private func handledTranslationShortcut(
         type: CGEventType,
         event: CGEvent,
         trigger: AppSettings.UserShortcut
     ) -> Bool {
-        let disposition = TranslationShortcutPolicy.selectionDisposition(
-            input: UndoShortcutEventInput(
-                type: type,
-                keyCode: event.getIntegerValueField(.keyboardEventKeycode),
-                modifiers: event.flags.rawValue,
-                isAutorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-            ),
-            trigger: trigger,
-            isEnabled: TranslationPreferences.isSelectionEnabled
-        )
-        guard disposition != .notMatched else { return false }
-        if disposition == .translate {
+        guard let press = ShortcutPress(type: type, event: event) else { return false }
+        let outcome = translationShortcuts.handle(press, shortcuts: .current(trigger: trigger))
+        let isHoldToTalk = AppSettings.shared.triggerMode == .holdToTalk
+
+        switch outcome {
+        case .notMatched:
+            return false
+        case .began(.selection):
             Task { @MainActor in await SelectionTranslationController.shared.translateSelection() }
+        case .began(.speak):
+            MainActorDispatch.async { [weak self] in
+                if isHoldToTalk {
+                    self?.engine?.handleTrigger(down: true, mode: .translate(.englishToSpanish))
+                } else {
+                    self?.engine?.toggleListening(mode: .translate(.englishToSpanish))
+                }
+            }
+        case .ended(.speak) where isHoldToTalk:
+            MainActorDispatch.async { [weak self] in self?.engine?.handleTrigger(down: false) }
+        case .consumed, .ended:
+            break
         }
         return true
     }

@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 
 /// What a recording should become once it has been transcribed.
@@ -100,55 +99,38 @@ public enum TranslationPresentation: Equatable {
 public enum TranslationPreferences {
     public static let speakKey = "translationSpeakSpanishEnabled"
     public static let selectionKey = "translationSelectionEnabled"
+    public static let speakShortcutKey = "translationSpeakShortcut"
+    public static let selectionShortcutKey = "translationSelectionShortcut"
+
+    /// ⌃⌥T
+    public static let defaultSelectionShortcut = AppSettings.UserShortcut(
+        keyCode: 0x11, mouseButton: nil, modifiers: 0xC0000, displayString: "Ctrl+Opt+T"
+    )
 
     static var isSpeakEnabled: Bool { UserDefaults.standard.bool(forKey: speakKey) }
     static var isSelectionEnabled: Bool { UserDefaults.standard.bool(forKey: selectionKey) }
 
+    /// `nil` means ⇧ + the dictation trigger, which follows the trigger if it changes.
+    static var speakShortcut: AppSettings.UserShortcut? {
+        decode(UserDefaults.standard.data(forKey: speakShortcutKey))
+    }
+
+    static var selectionShortcut: AppSettings.UserShortcut {
+        decode(UserDefaults.standard.data(forKey: selectionShortcutKey)) ?? defaultSelectionShortcut
+    }
+
+    /// Shared with the Settings page, which observes the raw stored data.
+    public static func decode(_ data: Data?) -> AppSettings.UserShortcut? {
+        data.flatMap { try? JSONDecoder().decode(AppSettings.UserShortcut.self, from: $0) }
+    }
+
+    public static func encode(_ shortcut: AppSettings.UserShortcut) -> Data {
+        (try? JSONEncoder().encode(shortcut)) ?? Data()
+    }
+
     static func reset() {
-        UserDefaults.standard.removeObject(forKey: speakKey)
-        UserDefaults.standard.removeObject(forKey: selectionKey)
-    }
-}
-
-/// Pure shortcut decisions, kept out of the event tap so they can be tested.
-public enum TranslationShortcutPolicy {
-    enum SelectionDisposition: Equatable {
-        case notMatched, consume, translate
-    }
-
-    /// Virtual key code for "T"; the Translate Selection shortcut is ⌃⌥T.
-    static let selectionKeyCode: Int64 = 0x11
-    private static let selectionModifiers = CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue
-    private static let relevantModifiers = selectionModifiers
-        | CGEventFlags.maskCommand.rawValue | CGEventFlags.maskShift.rawValue
-
-    /// ⇧ can only mean "translate" when it isn't already part of the dictation trigger.
-    public static func triggerAlreadyUsesShift(_ trigger: AppSettings.UserShortcut) -> Bool {
-        trigger.modifiers & CGEventFlags.maskShift.rawValue != 0
-    }
-
-    static func outputMode(
-        trigger: AppSettings.UserShortcut,
-        heldModifiers: UInt64,
-        isEnabled: Bool
-    ) -> DictationOutputMode {
-        guard isEnabled, !triggerAlreadyUsesShift(trigger),
-              heldModifiers & CGEventFlags.maskShift.rawValue != 0 else { return .dictate }
-        return .translate(.englishToSpanish)
-    }
-
-    static func selectionDisposition(
-        input: UndoShortcutEventInput,
-        trigger: AppSettings.UserShortcut,
-        isEnabled: Bool
-    ) -> SelectionDisposition {
-        guard isEnabled, input.type == .keyDown, input.keyCode == selectionKeyCode,
-              input.modifiers & relevantModifiers == selectionModifiers else { return .notMatched }
-        // The dictation trigger always wins if the user chose an overlapping one.
-        if let triggerKey = trigger.keyCode, Int64(triggerKey) == selectionKeyCode,
-           TriggerShortcutConflictChecker.modifiersMatch(required: trigger.modifiers, held: input.modifiers) {
-            return .notMatched
+        for key in [speakKey, selectionKey, speakShortcutKey, selectionShortcutKey] {
+            UserDefaults.standard.removeObject(forKey: key)
         }
-        return input.isAutorepeat ? .consume : .translate
     }
 }

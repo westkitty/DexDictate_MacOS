@@ -6,6 +6,8 @@ import Translation
 struct TranslationSettingsPage: View {
     @AppStorage(TranslationPreferences.speakKey) private var isSpeakEnabled = false
     @AppStorage(TranslationPreferences.selectionKey) private var isSelectionEnabled = false
+    @AppStorage(TranslationPreferences.speakShortcutKey) private var speakShortcutData = Data()
+    @AppStorage(TranslationPreferences.selectionShortcutKey) private var selectionShortcutData = Data()
     @ObservedObject private var service = TranslationService.shared
     @ObservedObject private var settings = AppSettings.shared
 
@@ -63,24 +65,70 @@ struct TranslationSettingsPage: View {
         }
     }
 
+    private var selectionShortcut: AppSettings.UserShortcut {
+        TranslationPreferences.decode(selectionShortcutData) ?? TranslationPreferences.defaultSelectionShortcut
+    }
+
+    private var customSpeakShortcut: AppSettings.UserShortcut? {
+        TranslationPreferences.decode(speakShortcutData)
+    }
+
+    private var speakShortcut: AppSettings.UserShortcut {
+        customSpeakShortcut ?? TranslationShortcutPolicy.shiftedTrigger(settings.userShortcut)
+    }
+
     private var speakSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Toggle("Speak → Spanish", isOn: $isSpeakEnabled)
                 .disabled(!canEnable)
-            note("Hold ⇧ Shift while you press your dictation trigger (\(settings.userShortcut.displayString)), then speak English. The Spanish is pasted at your cursor.")
-            if TranslationShortcutPolicy.triggerAlreadyUsesShift(settings.userShortcut) {
-                WarningCallout(text: "Your dictation trigger already uses Shift. Choose one without it to use Speak → Spanish.")
+            ShortcutRecorder(title: "Hotkey:", displayString: speakShortcut.displayString) { candidate in
+                if let problem = problem(with: candidate, for: .speak) { return .init(wasSaved: false, message: problem) }
+                speakShortcutData = TranslationPreferences.encode(candidate)
+                return .init(wasSaved: true, message: nil)
+            }
+            if customSpeakShortcut != nil {
+                Button("Use Shift + dictation trigger") { speakShortcutData = Data() }
+                    .controlSize(.small)
+            }
+            note(settings.triggerMode == .holdToTalk
+                 ? "Hold the hotkey while you speak English. The Spanish is pasted at your cursor."
+                 : "Press the hotkey, speak English, then press it or your dictation trigger to stop. The Spanish is pasted at your cursor.")
+            if customSpeakShortcut == nil, TranslationShortcutPolicy.triggerAlreadyUsesShift(settings.userShortcut) {
+                WarningCallout(text: "Your dictation trigger already uses Shift, so Speak → Spanish needs its own hotkey.")
+            } else if let problem = problem(with: speakShortcut, for: .speak), customSpeakShortcut != nil {
+                WarningCallout(text: problem)
             }
         }
     }
 
     private var selectionSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Toggle("Highlight → English", isOn: $isSelectionEnabled)
                 .disabled(!canEnable)
-            note("Highlight Spanish text and press ⌃⌥T (Control-Option-T).")
+            ShortcutRecorder(title: "Hotkey:", displayString: selectionShortcut.displayString) { candidate in
+                if let problem = problem(with: candidate, for: .selection) { return .init(wasSaved: false, message: problem) }
+                selectionShortcutData = TranslationPreferences.encode(candidate)
+                return .init(wasSaved: true, message: nil)
+            }
+            if selectionShortcut != TranslationPreferences.defaultSelectionShortcut {
+                Button("Use Control-Option-T") { selectionShortcutData = Data() }
+                    .controlSize(.small)
+            }
+            note("Highlight Spanish text, then press the hotkey.")
             note("Some apps only share highlighted text through Copy. DexDictate then copies it for a moment and puts your clipboard back. A clipboard-history app may still record it.")
+            if let problem = problem(with: selectionShortcut, for: .selection) {
+                WarningCallout(text: problem)
+            }
         }
+    }
+
+    private func problem(with shortcut: AppSettings.UserShortcut, for action: TranslationShortcutAction) -> String? {
+        TranslationShortcutPolicy.problem(
+            with: shortcut,
+            for: action,
+            trigger: settings.userShortcut,
+            otherShortcut: action == .speak ? selectionShortcut : speakShortcut
+        )
     }
 
     private var testSection: some View {

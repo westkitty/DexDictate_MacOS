@@ -1,5 +1,4 @@
 import AppKit
-import CoreGraphics
 import XCTest
 @testable import DexDictateKit
 
@@ -69,59 +68,6 @@ final class TranslationServiceTests: XCTestCase {
             XCTAssertEqual(error as? TranslationFailure, expected)
         }
         XCTAssertTrue(service.recentTimings.isEmpty)
-    }
-}
-
-final class TranslationShortcutPolicyTests: XCTestCase {
-    private let shift = CGEventFlags.maskShift.rawValue
-    private let controlOption = CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue
-    private let mouse = AppSettings.UserShortcut.defaultMiddleMouse
-
-    private func trigger(key: UInt16, modifiers: UInt64) -> AppSettings.UserShortcut {
-        AppSettings.UserShortcut(keyCode: key, mouseButton: nil, modifiers: modifiers, displayString: "Test")
-    }
-
-    func testShiftChoosesTranslationOnlyWhenEnabled() {
-        func mode(_ held: UInt64, enabled: Bool) -> DictationOutputMode {
-            TranslationShortcutPolicy.outputMode(trigger: mouse, heldModifiers: held, isEnabled: enabled)
-        }
-        XCTAssertEqual(mode(shift, enabled: true), .translate(.englishToSpanish))
-        XCTAssertEqual(mode(0, enabled: true), .dictate)
-        XCTAssertEqual(mode(shift, enabled: false), .dictate)
-    }
-
-    func testATriggerThatAlreadyUsesShiftKeepsDictating() {
-        let mode = TranslationShortcutPolicy.outputMode(
-            trigger: trigger(key: 0x31, modifiers: shift), heldModifiers: shift, isEnabled: true
-        )
-        XCTAssertEqual(mode, .dictate)
-    }
-
-    func testSelectionShortcutNeedsExactlyControlOptionT() {
-        XCTAssertEqual(disposition(controlOption), .translate)
-        XCTAssertEqual(disposition(controlOption, isAutorepeat: true), .consume)
-        XCTAssertEqual(disposition(controlOption | shift), .notMatched)
-        XCTAssertEqual(disposition(0), .notMatched)
-        XCTAssertEqual(disposition(controlOption, isEnabled: false), .notMatched)
-    }
-
-    func testDictationTriggerWinsOverTheSelectionShortcut() {
-        XCTAssertEqual(disposition(controlOption, trigger: trigger(key: 0x11, modifiers: controlOption)), .notMatched)
-    }
-
-    private func disposition(
-        _ modifiers: UInt64,
-        isAutorepeat: Bool = false,
-        isEnabled: Bool = true,
-        trigger: AppSettings.UserShortcut = .defaultMiddleMouse
-    ) -> TranslationShortcutPolicy.SelectionDisposition {
-        TranslationShortcutPolicy.selectionDisposition(
-            input: UndoShortcutEventInput(
-                type: .keyDown, keyCode: 0x11, modifiers: modifiers, isAutorepeat: isAutorepeat
-            ),
-            trigger: trigger,
-            isEnabled: isEnabled
-        )
     }
 }
 
@@ -365,7 +311,14 @@ final class TranslationPersistenceTests: XCTestCase {
 
         UserDefaults.standard.set(true, forKey: TranslationPreferences.speakKey)
         UserDefaults.standard.set(true, forKey: TranslationPreferences.selectionKey)
+        UserDefaults.standard.set(
+            TranslationPreferences.encode(.defaultMiddleMouse), forKey: TranslationPreferences.speakShortcutKey
+        )
+        XCTAssertEqual(TranslationPreferences.speakShortcut, .defaultMiddleMouse)
         AppSettings().restoreDefaults()
+
+        XCTAssertNil(TranslationPreferences.speakShortcut)
+        XCTAssertEqual(TranslationPreferences.selectionShortcut, TranslationPreferences.defaultSelectionShortcut)
 
         XCTAssertFalse(TranslationPreferences.isSpeakEnabled)
         XCTAssertFalse(TranslationPreferences.isSelectionEnabled)

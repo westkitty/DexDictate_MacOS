@@ -1,6 +1,6 @@
 import Foundation
 
-/// ⌃⌥T: read the highlighted Spanish, translate it, show the English. Independent of the
+/// The Highlight → English shortcut: read the highlighted Spanish, translate it, show the English. Independent of the
 /// dictation engine, so it works while a recording is being transcribed.
 @MainActor
 public final class SelectionTranslationController {

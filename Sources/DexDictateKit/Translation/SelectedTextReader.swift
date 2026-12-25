@@ -47,7 +47,8 @@ struct SelectedTextReader {
 struct SelectionCopier {
     var pasteboard: NSPasteboard = .general
     var waitForCopy: Duration = .milliseconds(500)
-    /// The user is still holding ⌃⌥ when the shortcut fires, which would turn ⌘C into ⌃⌥⌘C.
+    /// The user is often still holding the shortcut's modifiers, which would turn ⌘C into
+    /// something else, such as ⌃⌥⌘C.
     var areModifiersHeld: () -> Bool = {
         !CGEventSource.flagsState(.combinedSessionState)
             .isDisjoint(with: [.maskControl, .maskAlternate, .maskShift, .maskCommand])
