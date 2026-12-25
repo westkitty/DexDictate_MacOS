@@ -8,6 +8,9 @@
   the cursor. The existing trigger keeps pasting English exactly as it does today.
 - **Highlight → English.** Highlight a Spanish reply in any app to see it in English.
 
+**Where it will be used:** mainly the text chat in Zoom and in browser meetings in Brave;
+occasionally X (Twitter) and similar sites, also in Brave.
+
 **Hard requirement:** all speech and text are processed on the Mac. The one network use is
 downloading language files, once, after the user asks for it.
 
@@ -27,11 +30,27 @@ downloading language files, once, after the user asks for it.
 | Option | Verdict |
 |---|---|
 | **Apple Translation** | **Chosen.** Handles both directions with no bundled model or new package. Apple states translations are processed on the user's device. It may collect usage metrics (app ID and language pair), not the text. |
-| **OPUS-MT, as used by Dexterpreter** | **Fallback.** Fully self-contained, but needs a model per direction and an inference runtime added to this app. |
+| **Ollama on this Mac, as used by Dex Vox** | **First fallback.** Already proven code for both directions, but needs Ollama running with a model loaded, and is likely slower. |
+| **OPUS-MT, as used by Dexterpreter** | **Second fallback.** Fully self-contained, but needs a model per direction and an inference runtime added to this app. |
 | Whisper's `translate` task | Only translates *into* English, and the bundled `tiny.en` is English-only. |
-| A translation server, including through Smart Cleanup | Ruled out: text could leave the Mac. |
+| A server on another machine, including a remote Smart Cleanup address | Ruled out: text would leave the Mac. |
 
-### What the existing Spanish project contributes
+### What the existing projects contribute
+
+**[`westkitty/Dex_Vox`](https://github.com/westkitty/Dex_Vox)** already translates typed text
+English ↔ Spanish with a local Ollama model, in `cast_desk/text_translation.py`.
+
+| Piece | Use here |
+|---|---|
+| Translation prompt, JSON output schema, temperature 0 | **Reuse** if the Ollama fallback is needed; also a second system to compare in Phase 0 |
+| Treating the text as data, not instructions | **Reuse** in any language-model backend: a chat message could contain instructions |
+| `local_model.py` checks that reject cloud-hosted Ollama models | **Reuse**: a loopback address alone does not prove the model is local |
+| 400-character input limit, 55-second deadline | Too short and too slow for this use |
+| Spoken call translation through BlackHole | Separate feature (voice, not chat); leave it in Dex Vox |
+
+Dex Vox's documented installation runs its models on a separate Mac over SSH. That would not
+meet the requirement above, so a fallback must call Ollama on this Mac directly.
+
 
 [`westkitty/spanish_translator`](https://github.com/westkitty/spanish_translator)
 (Dexterpreter) is an offline Android app: React and TypeScript, with models running through
@@ -45,9 +64,10 @@ Transformers.js. It turns Spanish **audio** into Spanish text and then English.
 | `sanitizeTranslation`, `restoreInvertedMarks` | Small enough to port to Swift, and needed only if OPUS-MT is used. |
 | `glossary.ts` | Not needed; DexDictate already has vocabulary correction. |
 
-OPUS-MT would replace Apple Translation if the direct API fails in the background, Apple's
-quality is clearly worse, or no Apple component is acceptable. The weights appear to be
-CC BY 4.0, so shipping them would need attribution; confirm the license first.
+A fallback would replace Apple Translation if the direct API fails in the background, Apple's
+quality is clearly worse, or no Apple component is acceptable. The OPUS-MT weights appear to be
+CC BY 4.0, so shipping them would need
+attribution; confirm the license first.
 
 Availability, from Apple's documentation:
 
@@ -206,7 +226,8 @@ translation, so it covers the longer wait. `stopSystem()` cancels the task.
 **Reading the selection.** Ask Accessibility for `kAXSelectedText` first. Many chat windows and
 web pages do not expose it, so the *shortcut* path falls back to a simulated ⌘C: save the
 clipboard, copy, wait up to 0.3 seconds for it to change, read, restore. If it never changes,
-say "Nothing is highlighted". Never do either in a password field. A clipboard-history app may
+say "Nothing is highlighted". Expect this in Brave, whose Accessibility tree
+stays off until requested (`activateApplicationAccessibility`), and test Zoom's chat early. Never do either in a password field. A clipboard-history app may
 still record the copied text; the settings page should say so.
 
 **Translate on highlight.** Use a listen-only monitor for mouse release, active only while the
@@ -241,9 +262,10 @@ shortcut matching in Phase 3, so it can ship before the speaking half if replies
 - [ ] **Phase 0: spike on the Mac.** In a throwaway build of the *signed app*, confirm:
   - the direct session translates while DexDictate is in the background;
   - translation still works with Wi-Fi off once the language files are installed;
-  - highlighted text can be read in the apps used for these conversations, and whether each
-    needs the ⌘C fallback;
-  - about 20 real sentences each way, Apple against OPUS-MT, scored with chrF and read by a
+  - highlighted *received* messages can be read in Zoom chat, a Brave meeting's chat and X,
+    and whether each needs the ⌘C fallback;
+  - about 20 real sentences each way, Apple against Dex Vox's Ollama prompt and OPUS-MT,
+    scored with chrF and read by a
     Spanish speaker;
   - the Spanish download prompt works from the Settings window;
   - time to translate a short sentence, first call and later calls;
@@ -281,7 +303,8 @@ Automated, using a fake `TextTranslating`:
 - History saved by older versions still loads.
 - Restore Defaults clears translation settings.
 
-Manual, on the Mac: Notes, a browser text box, a chat app and a password field; Undo; Spanish
+Manual, on the Mac: Zoom chat, a Brave meeting's chat, X in Brave, Notes and a password field;
+Zoom in full screen and while sharing the screen (is the panel visible to others?); Undo; Spanish
 not downloaded; Wi-Fi off after the download; and a Spanish speaker's review of about 20
 representative sentences, including questions, names, numbers and informal phrasing.
 
