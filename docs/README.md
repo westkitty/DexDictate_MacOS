@@ -15,6 +15,10 @@ Authoritative project documentation lives here. Start with the bible.
 - Release validation: `./scripts/validate_release.sh .build/DexDictate.app`.
 - Local quality gate: `make check`. Optional pre-commit hook: `bash scripts/install-git-hooks.sh`.
 
+## Plans
+- [Dictate & Translate](superpowers/plans/2026-12-25-dictate-and-translate.md) — proposed English → Spanish
+  translation trigger; not implemented.
+
 ## Experimental UI
 - [experimental-ui-state-first-nano-hud.md](experimental-ui-state-first-nano-hud.md)
 - [experimental-ui-exposure-audit.md](experimental-ui-exposure-audit.md)
