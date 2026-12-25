@@ -1,12 +1,13 @@
 import Foundation
 
-/// The 11 top-level destinations in the Settings window sidebar, in display order.
+/// The 12 top-level destinations in the Settings window sidebar, in display order.
 ///
 /// This enum is the single source of truth for sidebar ordering and naming; pages are
 /// placeholders in Packet 02 and gain real controls in Packets 03–11.
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general
     case dictation
+    case translation
     case audioMicrophone
     case outputInsertion
     case vocabularyCommands
@@ -23,6 +24,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "General"
         case .dictation: return "Dictation"
+        case .translation: return "Translation"
         case .audioMicrophone: return "Audio & Microphone"
         case .outputInsertion: return "Output & Insertion"
         case .vocabularyCommands: return "Vocabulary & Commands"
@@ -39,6 +41,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "gearshape"
         case .dictation: return "mic"
+        case .translation: return "globe"
         case .audioMicrophone: return "waveform"
         case .outputInsertion: return "text.cursor"
         case .vocabularyCommands: return "character.book.closed"

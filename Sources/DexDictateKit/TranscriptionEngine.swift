@@ -159,7 +159,7 @@ public final class TranscriptionEngine: ObservableObject {
     private var silenceTimeoutTask: Task<Void, Never>?
 
     private weak var permissionManager: PermissionManager?
-    private var currentSessionId = UUID()
+    var currentSessionId = UUID()
     // Not `private`: delivery completions are coordinated by TranscriptionEngine+DictationUndo.swift.
     var pendingDeliveryID: UUID?
     /// The focus snapshot belonging to the in-flight delivery. `pendingFocusSnapshot` is
@@ -195,6 +195,15 @@ public final class TranscriptionEngine: ObservableObject {
     /// (see `applyLifecycle`). Hold-to-Talk cancels it on trigger-up if it hasn't fired yet,
     /// since a hold that was released before recording ever started shouldn't start one now.
     private var pendingStartRequest = false
+
+    // Speak → Spanish state, used by TranscriptionEngine+Translation.swift.
+    var translationService = TranslationService.shared
+    /// What the next recording should produce; a queued press keeps its own mode here.
+    var requestedOutputMode: DictationOutputMode = .dictate
+    /// What the current recording produces. Fixed when it starts.
+    var currentOutputMode: DictationOutputMode = .dictate
+    private var lastUtteranceOutputMode: DictationOutputMode = .dictate
+    private(set) var listeningStoppedAt: ContinuousClock.Instant?
 
     // MARK: - Metrics
     private struct MetricsSession {
@@ -453,7 +462,8 @@ public final class TranscriptionEngine: ObservableObject {
 
     // MARK: - Trigger Handling
 
-    public func toggleListening() {
+    public func toggleListening(mode: DictationOutputMode = .dictate) {
+        requestedOutputMode = mode
         if state == .listening {
             stopListening()
         } else if state == .ready {
@@ -469,8 +479,9 @@ public final class TranscriptionEngine: ObservableObject {
         }
     }
 
-    public func handleTrigger(down: Bool) {
+    public func handleTrigger(down: Bool, mode: DictationOutputMode = .dictate) {
         if down {
+            requestedOutputMode = mode
             stopTask?.cancel()
             stopTask = nil
             if state == .ready {
@@ -551,6 +562,7 @@ public final class TranscriptionEngine: ObservableObject {
             Safety.log("startListening() BLOCKED — state is \(state), must be .ready")
             return
         }
+        guard admitRequestedOutputMode() else { return }
         beginDeliveryCycle()
 
         // Request microphone permission if needed (deferred from onboarding)
@@ -571,6 +583,7 @@ public final class TranscriptionEngine: ObservableObject {
 
         let inlineMode = InlineDictationPreference.isEnabled && AppSettings.shared.livePreviewEnabled
             && AppSettings.shared.autoPaste && AppSettings.shared.liveTranscriptionEnabled
+            && currentOutputMode == .dictate // Live typing would put English in the chat.
         guard !inlineMode || !InlineDictationOutput.isSensitive else {
             statusText = "Inline dictation is unavailable in this secure field."
             return
@@ -802,6 +815,7 @@ public final class TranscriptionEngine: ObservableObject {
             Safety.log("stopListening() BLOCKED — state=\(state), expected .listening")
             return
         }
+        listeningStoppedAt = .now
         guard applyLifecycle(.transcriptionStarted, context: "stopListening") else {
             Safety.log("stopListening() BLOCKED — lifecycle rejected transcription start from \(state)", category: .lifecycle)
             return
@@ -1162,33 +1176,61 @@ public final class TranscriptionEngine: ObservableObject {
         return settings.useAccessibilityInsertion ? .accessibilityAPI : .clipboardPaste
     }
 
-    private func finalizeTranscription(
+    /// Every path must reach `completeTranscriptionCycle()`, or the engine stays in
+    /// `.transcribing` and blocks the next trigger press.
+    func finalizeTranscription(
         _ text: String,
         isAccuracyRetry: Bool,
         sourceHistoryItemID: UUID?
     ) {
-        // Any path through this method completes the transcription cycle.
-        // Without this, early returns (e.g. command-only utterances) can leave state
-        // stuck at .transcribing and block the next trigger press.
-        defer {
-            resumeActiveBrowserMediaSession()
-            pendingOutputTargetApplication = nil
-            pendingFocusSnapshot = nil
-            automaticRetryOriginalText = nil
-            whisperService.setInitialPrompt(nil)
-            _ = applyLifecycle(.transcriptionCompleted, context: "finalizeTranscription")
-            emitMetricsCSV()
-            activityPhase = .ready
-            lastDictationCompletionAt = Date()
+        guard let preparedResult = prepareTranscriptionResult(from: text) else {
+            completeTranscriptionCycle()
+            return
         }
 
-        guard let preparedResult = prepareTranscriptionResult(from: text) else { return }
+        // A "Dex [keyword]" snippet is inserted exactly as the user saved it.
+        guard case .translate(let pair) = currentOutputMode, extractCustomCommandKeyword(from: text) == nil else {
+            commitTranscription(
+                preparedResult, isAccuracyRetry: isAccuracyRetry, sourceHistoryItemID: sourceHistoryItemID
+            )
+            return
+        }
+        translate(preparedResult.finalText, using: pair) { [weak self] translation in
+            self?.commitTranscription(
+                preparedResult,
+                translation: translation,
+                isAccuracyRetry: isAccuracyRetry,
+                sourceHistoryItemID: sourceHistoryItemID
+            )
+        }
+    }
 
-        let finalText = preparedResult.finalText
+    private func completeTranscriptionCycle() {
+        resumeActiveBrowserMediaSession()
+        pendingOutputTargetApplication = nil
+        pendingFocusSnapshot = nil
+        automaticRetryOriginalText = nil
+        whisperService.setInitialPrompt(nil)
+        _ = applyLifecycle(.transcriptionCompleted, context: "finalizeTranscription")
+        emitMetricsCSV()
+        activityPhase = .ready
+        lastDictationCompletionAt = Date()
+    }
+
+    private func commitTranscription(
+        _ preparedResult: PreparedTranscriptionResult,
+        translation: UtteranceTranslation = .notRequested,
+        isAccuracyRetry: Bool,
+        sourceHistoryItemID: UUID?
+    ) {
+        defer { completeTranscriptionCycle() }
+
+        let finalText = translation.translatedText ?? preparedResult.finalText
         let addedItem = history.add(
             finalText,
             sourceHistoryItemID: sourceHistoryItemID,
-            isAccuracyRetry: isAccuracyRetry
+            isAccuracyRetry: isAccuracyRetry,
+            originalText: translation.translatedText == nil ? nil : preparedResult.finalText
         )
         if isAccuracyRetry {
             statusText = NSLocalizedString("Saved retried result", comment: "")
@@ -1198,16 +1240,23 @@ public final class TranscriptionEngine: ObservableObject {
         }
         liveTranscript = ""
         latestHistoryItem = addedItem
-        recordCommittedOutput(finalText)
+        recordCommittedOutput(preparedResult.finalText)
         if let captured = lastCapturedUtterance {
             lastUtteranceSnapshot = LastUtteranceSnapshot(
                 rawSamples: captured.samples,
                 sourceSampleRate: captured.sampleRate,
-                originalTranscript: finalText,
+                originalTranscript: preparedResult.finalText,
                 sourceHistoryItemID: addedItem?.id
             )
+            lastUtteranceOutputMode = currentOutputMode
         }
-        
+
+        if case .failed(let reason) = translation {
+            statusText = NSLocalizedString("Translation failed", comment: "")
+            applyDeliveryDecision(OutputDeliveryDecision(delivery: .blocked(reason: reason)), modified: false)
+            return
+        }
+
         if inlineDeliveryRequested && !isAccuracyRetry {
             let inserted = inlineDraft?.commit(finalText) ?? false
             inlineDraft = nil
@@ -1292,6 +1341,7 @@ public final class TranscriptionEngine: ObservableObject {
                 sourceHistoryItemID: addedItem?.id
             )
         }
+        lastUtteranceOutputMode = .dictate
         importedFileResult = ImportedFileTranscriptionResult(
             fileName: fileName,
             transcript: preparedResult.finalText,
@@ -1412,6 +1462,7 @@ public final class TranscriptionEngine: ObservableObject {
         let sessionId = currentSessionId
         beginDeliveryCycle()
 
+        currentOutputMode = lastUtteranceOutputMode
         activityPhase = .retryingAccuracy
         statusText = NSLocalizedString("Retrying last utterance...", comment: "Status: retrying last utterance")
         liveTranscript = NSLocalizedString("Retrying in accuracy mode...", comment: "Retry progress")
@@ -1616,7 +1667,7 @@ public final class TranscriptionEngine: ObservableObject {
     }
 
     @discardableResult
-    private func applyLifecycle(_ event: EngineLifecycleEvent, context: String) -> Bool {
+    func applyLifecycle(_ event: EngineLifecycleEvent, context: String) -> Bool {
         guard let transition = lifecycle.apply(event) else {
             Safety.log("Lifecycle rejected event \(event.rawValue) from state \(state.rawValue) (\(context))", category: .lifecycle)
             return false

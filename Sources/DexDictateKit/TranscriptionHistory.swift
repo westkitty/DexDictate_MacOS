@@ -16,6 +16,9 @@ public struct HistoryItem: Identifiable, Codable, Sendable {
     /// field is purely additive and optional so existing persisted history (and any test
     /// fixture) decodes unchanged without it.
     public var cleanedText: String?
+    /// The English that was spoken, when `text` is its translation. `nil` for plain dictation
+    /// and for history saved by older versions.
+    public let originalText: String?
 
     public init(
         id: UUID = UUID(),
@@ -23,7 +26,8 @@ public struct HistoryItem: Identifiable, Codable, Sendable {
         createdAt: Date = Date(),
         sourceHistoryItemID: UUID? = nil,
         isAccuracyRetry: Bool = false,
-        cleanedText: String? = nil
+        cleanedText: String? = nil,
+        originalText: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -31,6 +35,7 @@ public struct HistoryItem: Identifiable, Codable, Sendable {
         self.sourceHistoryItemID = sourceHistoryItemID
         self.isAccuracyRetry = isAccuracyRetry
         self.cleanedText = cleanedText
+        self.originalText = originalText
     }
 }
 
@@ -59,13 +64,15 @@ public final class TranscriptionHistory: ObservableObject {
     public func add(
         _ text: String,
         sourceHistoryItemID: UUID? = nil,
-        isAccuracyRetry: Bool = false
+        isAccuracyRetry: Bool = false,
+        originalText: String? = nil
     ) -> HistoryItem? {
         guard !text.isEmpty else { return nil }
         let item = HistoryItem(
             text: text,
             sourceHistoryItemID: sourceHistoryItemID,
-            isAccuracyRetry: isAccuracyRetry
+            isAccuracyRetry: isAccuracyRetry,
+            originalText: originalText
         )
         items.insert(item, at: 0)
         if items.count > maxItems {

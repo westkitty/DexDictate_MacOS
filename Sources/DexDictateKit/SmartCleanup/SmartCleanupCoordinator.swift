@@ -132,7 +132,8 @@ public final class SmartCleanupCoordinator: ObservableObject {
         }
         guard let newest = items.first, newest.id != lastSeenItemID else { return }
         lastSeenItemID = newest.id
-        guard newest.cleanedText == nil, !newest.text.isEmpty else { return }
+        // A translation is already final; an English cleanup prompt could rewrite the Spanish.
+        guard newest.cleanedText == nil, newest.originalText == nil, !newest.text.isEmpty else { return }
 
         Task { await attemptCleanup(item: newest) }
     }

@@ -578,6 +578,7 @@ public class AppSettings: ObservableObject {
         useSlimPopover = true
 
         userShortcutData = (try? JSONEncoder().encode(UserShortcut.defaultMiddleMouse)) ?? Data()
+        TranslationPreferences.reset()
     }
 
     /// Gates `restoreDefaults()` behind a confirmation callback so no user-facing Restore

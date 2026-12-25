@@ -1,0 +1,125 @@
+import Foundation
+
+/// Shared entry point for both translation features: readiness, time limit and timings.
+@MainActor
+public final class TranslationService: ObservableObject {
+    public static let shared = TranslationService()
+
+    @Published public private(set) var readiness: [TranslationPair: TranslationReadiness] = [:]
+    /// Newest first. Holds numbers only, never the translated text.
+    @Published public private(set) var recentTimings: [TranslationTiming] = []
+
+    /// Set by the app to show results in the translation panel.
+    public var presenter: ((TranslationPresentation) -> Void)?
+
+    private let translator: TextTranslating
+    private let timeLimit: Duration
+
+    public convenience init() {
+        if #available(macOS 26, *) {
+            self.init(translator: AppleTextTranslator())
+        } else {
+            self.init(translator: UnavailableTextTranslator())
+        }
+    }
+
+    init(translator: TextTranslating, timeLimit: Duration = .seconds(8)) {
+        self.translator = translator
+        self.timeLimit = timeLimit
+    }
+
+    public func refreshReadiness() async {
+        for pair in [TranslationPair.englishToSpanish, .spanishToEnglish] {
+            readiness[pair] = await translator.readiness(for: pair)
+        }
+    }
+
+    /// Why a translation can't start right now, from the last check. `nil` if it can, or if
+    /// nothing has been checked yet.
+    func blockingFailure(for pair: TranslationPair) -> TranslationFailure? {
+        readiness[pair].flatMap(TranslationFailure.init(blocking:))
+    }
+
+    func warmUp(_ pair: TranslationPair) {
+        translator.warmUp(pair)
+    }
+
+    /// Translates `text`, keeping its line breaks. `startedAt` is when the user finished their
+    /// part, so the timing can show the whole wait as well as the translation alone.
+    public func translate(
+        _ text: String,
+        using pair: TranslationPair,
+        startedAt: ContinuousClock.Instant? = nil
+    ) async throws -> TranslationOutcome {
+        let began = ContinuousClock.now
+        var lines = text.components(separatedBy: .newlines)
+        let filled = lines.indices.filter { !lines[$0].trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !filled.isEmpty else { throw TranslationFailure.emptyResult }
+
+        let source = filled.map { lines[$0] }
+        let translated: [String]
+        do {
+            translated = try await withTimeLimit { try await self.translator.translate(source, using: pair) }
+        } catch {
+            if (error as? TranslationFailure) == .needsDownload { readiness[pair] = .needsDownload }
+            if (error as? TranslationFailure) == .timedOut { translator.abandon(pair) }
+            throw error
+        }
+        guard translated.count == filled.count,
+              translated.allSatisfy({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
+            throw TranslationFailure.emptyResult
+        }
+        for (index, line) in zip(filled, translated) { lines[index] = line }
+
+        let ended = ContinuousClock.now
+        let timing = TranslationTiming(
+            pair: pair,
+            characterCount: text.count,
+            translationMs: Self.milliseconds(ended - began),
+            totalMs: startedAt.map { Self.milliseconds(ended - $0) }
+        )
+        recentTimings.insert(timing, at: 0)
+        recentTimings = Array(recentTimings.prefix(20))
+        Safety.log("Translation \(pair.source)→\(pair.target): \(timing.summary), \(text.count) chars", category: .transcription)
+        return TranslationOutcome(text: lines.joined(separator: "\n"), timing: timing)
+    }
+
+    private static func milliseconds(_ duration: Duration) -> Int {
+        Int(duration / .milliseconds(1))
+    }
+
+    /// Returns at the deadline even if the system translator never comes back.
+    private func withTimeLimit(_ work: @escaping @MainActor () async throws -> [String]) async throws -> [String] {
+        let limit = timeLimit
+        return try await withCheckedThrowingContinuation { continuation in
+            let reply = SingleReply(continuation)
+            let deadline = Task { @MainActor in
+                try await Task.sleep(for: limit)
+                reply.send(.failure(TranslationFailure.timedOut))
+            }
+            Task { @MainActor in
+                do {
+                    reply.send(.success(try await work()))
+                } catch {
+                    reply.send(.failure(error))
+                }
+                deadline.cancel()
+            }
+        }
+    }
+}
+
+/// Lets the result and the deadline race, answering the caller exactly once.
+@MainActor
+private final class SingleReply {
+    private var continuation: CheckedContinuation<[String], Error>?
+
+    init(_ continuation: CheckedContinuation<[String], Error>) {
+        self.continuation = continuation
+    }
+
+    func send(_ result: Result<[String], Error>) {
+        continuation?.resume(with: result)
+        continuation = nil
+    }
+}

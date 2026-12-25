@@ -54,6 +54,7 @@ struct SettingsRootView: View {
         switch selection {
         case .general: GeneralSettingsPage()
         case .dictation: DictationSettingsPage()
+        case .translation: TranslationSettingsPage()
         case .audioMicrophone: AudioSettingsPage(scanner: scanner)
         case .outputInsertion: OutputSettingsPage()
         case .vocabularyCommands: VocabularyCommandsPage()

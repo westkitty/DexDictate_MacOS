@@ -267,6 +267,14 @@ struct HistoryItemRow: View {
                     }
                 }
 
+                if let original = item.originalText {
+                    Text(original)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 if item.isAccuracyRetry {
                     Text("Quality retry")
                         .font(.caption2.weight(.semibold))

@@ -112,6 +112,7 @@ final class InputMonitor {
                 }
 
                 let shortcut = AppSettings.shared.userShortcut
+                if monitor.handledTranslateSelection(type: type, event: event, trigger: shortcut) { return nil }
                 var match = false
                 var isDown = false
 
@@ -153,17 +154,22 @@ final class InputMonitor {
                 if match {
                     let mode = AppSettings.shared.triggerMode
                     let triggerIsDown = isDown
+                    let outputMode = TranslationShortcutPolicy.outputMode(
+                        trigger: shortcut,
+                        heldModifiers: event.flags.rawValue,
+                        isEnabled: TranslationPreferences.isSpeakEnabled
+                    )
                     Safety.log("Trigger matched — mode=\(mode) isDown=\(isDown)", category: .input)
 
                     if mode == .holdToTalk {
                         MainActorDispatch.async {
-                            monitor.engine?.handleTrigger(down: triggerIsDown)
+                            monitor.engine?.handleTrigger(down: triggerIsDown, mode: outputMode)
                         }
                         return nil // Consume event
                     } else if mode == .toggle {
                         if triggerIsDown {
                             MainActorDispatch.async {
-                                monitor.engine?.toggleListening()
+                                monitor.engine?.toggleListening(mode: outputMode)
                             }
                         }
                         return nil // Consume event
@@ -209,6 +215,29 @@ final class InputMonitor {
         MainActorDispatch.async { [weak self] in
             self?.engine?.reportUndoUnavailableForShortcut()
         }
+    }
+
+    /// Starts a selection translation for ⌃⌥T. Returns `true` when the key press was used.
+    private func handledTranslateSelection(
+        type: CGEventType,
+        event: CGEvent,
+        trigger: AppSettings.UserShortcut
+    ) -> Bool {
+        let disposition = TranslationShortcutPolicy.selectionDisposition(
+            input: UndoShortcutEventInput(
+                type: type,
+                keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+                modifiers: event.flags.rawValue,
+                isAutorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            ),
+            trigger: trigger,
+            isEnabled: TranslationPreferences.isSelectionEnabled
+        )
+        guard disposition != .notMatched else { return false }
+        if disposition == .translate {
+            Task { @MainActor in await SelectionTranslationController.shared.translateSelection() }
+        }
+        return true
     }
 
     /// Disables the event tap and removes its run loop source.
