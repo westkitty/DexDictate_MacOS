@@ -4,12 +4,15 @@
 
 **Goal:** hold a text conversation with a Spanish speaker, entirely on this Mac.
 
-- **Speak → Spanish.** A second trigger: hold it, speak English, and the Spanish is pasted at
-  the cursor. The existing trigger keeps pasting English exactly as it does today.
+- **Speak → Spanish.** Hold ⇧ (Shift) with the usual dictation trigger, speak English, and the
+  Spanish is pasted at the cursor. The trigger without ⇧ keeps pasting English as it does today.
 - **Highlight → English.** Highlight a Spanish reply in any app to see it in English.
 
 **Where it will be used:** mainly the text chat in Zoom and in browser meetings in Brave;
 occasionally X (Twitter) and similar sites, also in Brave.
+
+**Part of DexDictate:** both features are built into the existing app, not a companion app,
+and are switched on in its Settings.
 
 **Hard requirement:** all speech and text are processed on the Mac. The one network use is
 downloading language files, once, after the user asks for it.
@@ -27,7 +30,7 @@ apps, and gives the owner short steps to try. Each phase starts only when the ow
 
 | Question | Decision |
 |---|---|
-| How is speech translated? | Its own trigger, separate from the dictation trigger |
+| How is speech translated? | ⇧ + the usual dictation trigger |
 | How are replies translated? | Highlight + shortcut; optionally, highlighting alone |
 | What translates? | Apple's Translation framework, on device |
 | Minimum OS for these features | macOS 26. The app itself stays at macOS 14 |
@@ -87,7 +90,7 @@ development Mac as macOS 26.5.1 with Xcode 26.
 ### Speaking English, sending Spanish
 
 1. **Settings → Translation** (new page): enable the feature, download Spanish, record the
-   shortcuts, and run a "Translate a test phrase" check.
+   Translate Selection shortcut, and run a "Translate a test phrase" check.
 2. Hold the translation trigger and speak. The HUD reads `Listening → Spanish`.
 3. Release. The HUD reads `Transcribing…`, then `Translating…`.
 4. The Spanish is inserted, with the same focus, secure-field, per-app, clipboard-restore and
@@ -109,8 +112,9 @@ highlighted text is never changed, and neither text is saved to history.
 
 Rules:
 
-- Both features are off, with no shortcuts assigned, until the user sets them up. ⇧ + the
-  current trigger is the suggested speaking shortcut.
+- Both features are off until the user turns them on. The speaking shortcut is then always ⇧ +
+  the current dictation trigger, and follows it if the trigger changes. There is nothing extra
+  to record. If the dictation trigger already includes ⇧, Settings asks for a different one.
 - Speaking uses the same `Hold to Talk` / `Click to Toggle` setting as dictation.
 - `Auto-paste` off still means nothing is pasted; the result goes to history.
 - The live caption stays in English, because it shows speech in progress.
@@ -183,7 +187,7 @@ Changes to existing files:
 | `HistoryDisplaySupport.swift`, `HistoryView.swift`, `HistoryWindow.swift` | Show, copy, search and export the translation, with the English beneath |
 | `SmartCleanup/SmartCleanupCoordinator.swift` | Skip translated items |
 | `TranscriptionFeedback.swift`, `Toast/` | Translation failure messages |
-| `ShortcutRecorder.swift` | Record any of the three shortcuts rather than only the dictation trigger |
+| `ShortcutRecorder.swift` | Also record the Translate Selection shortcut |
 | `SettingsWindow/` | New Translation page and sidebar entry |
 | `FloatingHUD.swift` and popover status views | Translation states |
 
@@ -263,8 +267,10 @@ state is not ready, refuse at trigger press, before the user speaks.
 Each phase should build and pass tests on its own. Phase 4 depends only on Phase 1 and the
 shortcut matching in Phase 3, so it can ship before the speaking half if replies matter more.
 
-- [ ] **Phase 0: spike on the Mac.** The assistant prepares a throwaway build of the *signed
-  app*; the owner tries it and reports back. Questions to answer:
+- [ ] **Phase 0: spike on the Mac.** The assistant adds a minimal version to DexDictate
+  itself, on this branch and off by default; the owner tries it and reports back. Before it is
+  installed, keep a copy of the current app so the owner can go back, and sign it with the same
+  identity, or macOS may ask for its permissions again. Questions to answer:
   - the direct session translates while DexDictate is in the background;
   - translation still works with Wi-Fi off once the language files are installed;
   - highlighted *received* messages can be read in Zoom chat, a Brave meeting's chat and X,
@@ -326,10 +332,9 @@ to English, and the bundled model only understands English.
 
 ## 10. Open decisions
 
-1. **Shortcut:** is ⇧ + the current trigger a comfortable suggestion?
-2. **Failure:** is "paste nothing" right, or should it offer a one-click "Paste English"?
+1. **Failure:** is "paste nothing" right, or should it offer a one-click "Paste English"?
 
-3. **Highlighting:** should "Translate on highlight" stay off by default?
+2. **Highlighting:** should "Translate on highlight" stay off by default?
 
 None blocks Phases 0 or 1.
 
