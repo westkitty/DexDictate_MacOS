@@ -309,8 +309,7 @@ public class WhisperService: ObservableObject {
         transcriptionTask = Task {
             let result: String
             do {
-                try await whisper.waitUntilFree()
-                let segments = try await whisper.transcribe(audioFrames: audioFrames)
+                let segments = try await whisper.transcribeWhenFree(audioFrames: audioFrames)
                 result = segments.map { $0.text }.joined(separator: " ")
                 let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
                 Safety.log("Whisper transcribe completed in \(elapsedMs)ms", category: .transcription)
@@ -370,16 +369,17 @@ public class WhisperService: ObservableObject {
 }
 
 private extension Whisper {
-    /// Waits for the previous call to finish. SwiftWhisper rejects overlapping calls, and it
+    /// Waits for the previous call to finish, then transcribes. SwiftWhisper rejects overlapping calls, and it
     /// delivers a result slightly before clearing `inProgress`, so even a request made after the
     /// previous one "completed" could be rejected and its audio lost as an empty transcript.
     /// Bounded: after `timeout` the call goes ahead and is rejected as busy, as before.
     @MainActor
-    func waitUntilFree(timeout: TimeInterval = 5.0) async throws {
+    func transcribeWhenFree(audioFrames: [Float], timeout: TimeInterval = 5.0) async throws -> [Segment] {
         let deadline = Date().addingTimeInterval(timeout)
         while inProgress && Date() < deadline {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
+        return try await transcribe(audioFrames: audioFrames)
     }
 }
 
