@@ -22,7 +22,14 @@ public final class SelectionTranslationController {
         self.reader = reader
     }
 
-    func translateSelection() async {
+    /// ⇧ + highlight. The app needs a moment to register the selection after the mouse is let go.
+    /// Stays silent if there is no text, because ⇧-dragging has other uses.
+    public func translateHighlight(allowingCopy: Bool) async {
+        try? await Task.sleep(for: .milliseconds(80))
+        await translateSelection(allowingCopy: allowingCopy, reportsMissingText: false)
+    }
+
+    func translateSelection(allowingCopy: Bool = true, reportsMissingText: Bool = true) async {
         // Overlapping reads could save each other's temporary clipboard contents.
         guard !isReading else { return }
         latestRequest += 1
@@ -34,7 +41,7 @@ public final class SelectionTranslationController {
         if service.blockingFailure(for: .reading(favourite)) == nil { service.warmUp(.reading(favourite)) }
 
         do {
-            let selection = try await readSelection()
+            let selection = try await readSelection(allowingCopy: allowingCopy)
             let language = TranslationLanguages.detect(
                 selection, among: TranslationPreferences.languages, favouring: favourite
             )
@@ -52,14 +59,14 @@ public final class SelectionTranslationController {
                 text: outcome.text, timing: outcome.timing, wasShortened: text.count < selection.count
             ))
         } catch {
-            guard request == latestRequest else { return }
+            guard request == latestRequest, reportsMissingText || !(error is SelectionReadFailure) else { return }
             service.presenter?(.message(error.localizedDescription))
         }
     }
 
-    private func readSelection() async throws -> String {
+    private func readSelection(allowingCopy: Bool) async throws -> String {
         isReading = true
         defer { isReading = false }
-        return try await reader.read()
+        return try await reader.read(allowingCopy: allowingCopy)
     }
 }

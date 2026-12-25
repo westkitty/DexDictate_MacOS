@@ -29,10 +29,10 @@ struct SelectedTextReader {
     }
     var copySelection: () async throws -> String? = { try await SelectionCopier().copy() }
 
-    func read() async throws -> String {
+    func read(allowingCopy: Bool = true) async throws -> String {
         guard !isSensitive() else { throw SelectionReadFailure.passwordField }
         if let text = Self.usable(accessibilitySelection()) { return text }
-        if let text = Self.usable(try await copySelection()) { return text }
+        if allowingCopy, let text = Self.usable(try await copySelection()) { return text }
         throw SelectionReadFailure.nothingHighlighted
     }
 

@@ -6,6 +6,7 @@ import Translation
 struct TranslationSettingsPage: View {
     @AppStorage(TranslationPreferences.speakKey) private var isSpeakEnabled = false
     @AppStorage(TranslationPreferences.selectionKey) private var isSelectionEnabled = false
+    @AppStorage(TranslationPreferences.shiftHighlightKey) private var isShiftHighlightEnabled = true
     @AppStorage(TranslationPreferences.languagesKey) private var storedLanguages = ""
     @AppStorage(TranslationPreferences.speakLanguageKey) private var storedSpeakLanguage = ""
     @AppStorage(TranslationPreferences.speakShortcutKey) private var speakShortcutData = Data()
@@ -143,6 +144,9 @@ struct TranslationSettingsPage: View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle("Highlight → English", isOn: $isSelectionEnabled)
                 .disabled(!canEnable)
+            Toggle("Hold Shift while highlighting", isOn: $isShiftHighlightEnabled)
+                .disabled(!canEnable || !isSelectionEnabled)
+            note("The English appears when you let go of the mouse. If holding Shift selects too much, start dragging first, then press Shift before you let go.")
             ShortcutRecorder(title: "Hotkey:", displayString: selectionShortcut.displayString) { candidate in
                 if let problem = problem(with: candidate, for: .selection) { return .init(wasSaved: false, message: problem) }
                 selectionShortcutData = TranslationPreferences.encode(candidate)
@@ -153,8 +157,8 @@ struct TranslationSettingsPage: View {
                     .controlSize(.small)
             }
             note(languages.count > 1
-                 ? "Highlight text in any language above, then press the hotkey. Very short text can be mistaken for a similar language."
-                 : "Highlight \(speakName) text, then press the hotkey.")
+                 ? "Or highlight text in any language above, then press the hotkey. Very short text can be mistaken for a similar language."
+                 : "Or highlight \(speakName) text, then press the hotkey.")
             note("Some apps only share highlighted text through Copy. DexDictate then copies it for a moment and puts your clipboard back. A clipboard-history app may still record it.")
             if let problem = problem(with: selectionShortcut, for: .selection) {
                 WarningCallout(text: problem)

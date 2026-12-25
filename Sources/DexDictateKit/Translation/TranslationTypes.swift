@@ -104,6 +104,7 @@ public enum TranslationPresentation: Equatable {
 public enum TranslationPreferences {
     public static let speakKey = "translationSpeakSpanishEnabled"
     public static let selectionKey = "translationSelectionEnabled"
+    public static let shiftHighlightKey = "translationShiftHighlight"
     public static let languagesKey = "translationLanguages"
     public static let speakLanguageKey = "translationSpeakLanguage"
     public static let speakShortcutKey = "translationSpeakShortcut"
@@ -116,6 +117,11 @@ public enum TranslationPreferences {
 
     static var isSpeakEnabled: Bool { UserDefaults.standard.bool(forKey: speakKey) }
     static var isSelectionEnabled: Bool { UserDefaults.standard.bool(forKey: selectionKey) }
+
+    /// On unless switched off, but only while Highlight → English itself is on.
+    public static var isShiftHighlightEnabled: Bool {
+        isSelectionEnabled && (UserDefaults.standard.object(forKey: shiftHighlightKey) as? Bool ?? true)
+    }
 
     static var languages: [String] {
         TranslationLanguages.parse(UserDefaults.standard.string(forKey: languagesKey) ?? "")
@@ -148,7 +154,9 @@ public enum TranslationPreferences {
     }
 
     static func reset() {
-        for key in [speakKey, selectionKey, languagesKey, speakLanguageKey, speakShortcutKey, selectionShortcutKey] {
+        for key in [
+            speakKey, selectionKey, shiftHighlightKey, languagesKey, speakLanguageKey, speakShortcutKey, selectionShortcutKey
+        ] {
             UserDefaults.standard.removeObject(forKey: key)
         }
     }

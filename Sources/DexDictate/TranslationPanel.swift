@@ -9,9 +9,11 @@ final class TranslationPanelController {
     private var panel: NSPanel?
     private var dismissMonitor: Any?
     private var autoDismiss: Task<Void, Never>?
+    private let shiftHighlightMonitor = ShiftHighlightMonitor()
 
     func start() {
         TranslationService.shared.presenter = { [weak self] in self?.show($0) }
+        shiftHighlightMonitor.start()
         if UserDefaults.standard.bool(forKey: TranslationPreferences.speakKey)
             || UserDefaults.standard.bool(forKey: TranslationPreferences.selectionKey) {
             Task { await TranslationService.shared.refreshReadiness() }
