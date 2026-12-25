@@ -18,6 +18,11 @@ downloading language files, once, after the user asks for it.
 checked in Phase 0: a short message translates in under 0.5 seconds, and the English panel
 appears within 0.7 seconds of the shortcut.
 
+**Who tests and decides:** the project owner. An assistant must never open, control, click or
+type in Zoom, Brave, X or any other app, join or start a call, or take over the Mac's screen,
+mouse or keyboard. It writes code, runs builds and automated tests that do not touch other
+apps, and gives the owner short steps to try. Each phase starts only when the owner says so.
+
 ## 1. Recommended approach
 
 | Question | Decision |
@@ -258,7 +263,8 @@ state is not ready, refuse at trigger press, before the user speaks.
 Each phase should build and pass tests on its own. Phase 4 depends only on Phase 1 and the
 shortcut matching in Phase 3, so it can ship before the speaking half if replies matter more.
 
-- [ ] **Phase 0: spike on the Mac.** In a throwaway build of the *signed app*, confirm:
+- [ ] **Phase 0: spike on the Mac.** The assistant prepares a throwaway build of the *signed
+  app*; the owner tries it and reports back. Questions to answer:
   - the direct session translates while DexDictate is in the background;
   - translation still works with Wi-Fi off once the language files are installed;
   - highlighted *received* messages can be read in Zoom chat, a Brave meeting's chat and X,
@@ -304,7 +310,7 @@ Automated, using a fake `TextTranslating`:
 - History saved by older versions still loads.
 - Restore Defaults clears translation settings.
 
-Manual, on the Mac: Zoom chat, a Brave meeting's chat, X in Brave, Notes and a password field;
+Manual, done only by the owner: Zoom chat, a Brave meeting's chat, X in Brave, Notes and a password field;
 Zoom in full screen and while sharing the screen (is the panel visible to others?); Undo; Spanish
 not downloaded; Wi-Fi off after the download; and a Spanish speaker's review of about 20
 representative sentences, including questions, names, numbers and informal phrasing.
