@@ -47,21 +47,35 @@ final class BrowserMediaPauseServiceTests: XCTestCase {
         XCTAssertEqual(scriptCallCount.count, 0, "scriptRunner must not be called when feature is disabled")
     }
 
-    // MARK: - 2. Zoom running → skip entirely, no script calls
+    // MARK: - 2. In a Zoom room → skip entirely, no script calls
 
-    func testZoomRunning_skipsPause_returnsNil() async {
+    func testInZoomRoom_skipsPause_returnsNil() async {
         let scriptCallCount = Counter()
 
         let sut = BrowserMediaPauseService(
             runningAppsProvider: { ["us.zoom.xos", "com.google.Chrome"] },
             scriptRunner: { _ in scriptCallCount.increment(); return 3 },
-            settingsProvider: { true }
+            settingsProvider: { true },
+            isInCall: { true }
         )
 
         let session = await sut.pauseIfNeeded()
 
-        XCTAssertNil(session, "pauseIfNeeded() must return nil when a protected app (Zoom) is running")
-        XCTAssertEqual(scriptCallCount.count, 0, "scriptRunner must not be called when Zoom is running")
+        XCTAssertNil(session, "Nothing may be paused during a Zoom call")
+        XCTAssertEqual(scriptCallCount.count, 0, "scriptRunner must not be called during a Zoom call")
+    }
+
+    func testZoomOpenButNotInARoom_pauses() async {
+        let sut = BrowserMediaPauseService(
+            runningAppsProvider: { ["us.zoom.xos", "com.brave.Browser"] },
+            scriptRunner: { _ in 1 },
+            settingsProvider: { true },
+            isInCall: { false }
+        )
+
+        let session = await sut.pauseIfNeeded()
+
+        XCTAssertEqual(session?.hasPausedMedia, true)
     }
 
     // MARK: - 3. Browser running but script returns 0 → session returned, hasPausedMedia false, resume skips script

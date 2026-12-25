@@ -196,7 +196,7 @@ public class AppSettings: ObservableObject {
     @AppStorage("enableSilenceTrim_v1") public var enableSilenceTrim: Bool = false
 
     /// When `true`, browser video/audio is paused before recording starts and resumed
-    /// (only elements DexDictate paused) when recording ends. Skipped entirely when Zoom is running.
+    /// (only elements DexDictate paused) when recording ends. Skipped while Zoom is using audio.
     @AppStorage("pauseBrowserMediaDuringDictation_v1") public var pauseBrowserMediaDuringDictation: Bool = false
 
     /// Persisted selection for the Dex icon asset.

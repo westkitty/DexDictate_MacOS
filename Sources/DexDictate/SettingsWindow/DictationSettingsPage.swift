@@ -47,7 +47,7 @@ struct DictationSettingsPage: View {
                 DexSectionTitle("During Dictation")
                 SettingToggleWithInfo(
                     title: "Pause browser media during dictation",
-                    info: "Pauses video and audio in Chrome, Brave, or Edge tabs when recording starts, then resumes them when you stop. macOS will ask for Automation permission the first time it runs. Skips automatically when Zoom is active. Safari and Firefox are not supported.",
+                    info: "Pauses video and audio in Chrome, Brave, or Edge tabs when recording starts, then resumes them when you stop. macOS will ask for Automation permission the first time it runs. Skips automatically while you're in a Zoom room with audio. In the browser, View → Developer → Allow JavaScript from Apple Events must be on. Safari and Firefox are not supported.",
                     isOn: $settings.pauseBrowserMediaDuringDictation
                 )
 
