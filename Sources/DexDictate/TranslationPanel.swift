@@ -2,13 +2,13 @@ import AppKit
 import DexDictateKit
 import SwiftUI
 
-/// Shows translations near the pointer without ever taking keyboard focus, so the chat box
-/// stays ready for typing or the next dictation.
+/// Shows translations without ever taking keyboard focus, so the chat box stays ready for typing
+/// or the next dictation. Highlighted text has its own panel, which stays until it is closed;
+/// speaking a reply must not replace it.
 @MainActor
 final class TranslationPanelController {
-    private var panel: NSPanel?
-    private var dismissMonitor: Any?
-    private var autoDismiss: Task<Void, Never>?
+    private let reading = TranslationPanelWindow()
+    private let notice = TranslationPanelWindow()
     private let shiftHighlightMonitor = ShiftHighlightMonitor()
 
     func start() {
@@ -21,16 +21,45 @@ final class TranslationPanelController {
     }
 
     private func show(_ presentation: TranslationPresentation) {
+        switch presentation {
+        case .working, .selection:
+            reading.show(presentation, avoiding: nil)
+        case .message where reading.isWorking:
+            // The highlighted text couldn't be translated, so this replaces "Translating…".
+            reading.show(presentation, avoiding: nil)
+        case .pasted, .message:
+            notice.show(presentation, avoiding: reading.visibleFrame)
+        }
+    }
+}
+
+/// One floating panel and the rules for when it goes away.
+@MainActor
+private final class TranslationPanelWindow {
+    private var panel: NSPanel?
+    private var dismissMonitor: Any?
+    private var autoDismiss: Task<Void, Never>?
+    private var presentation: TranslationPresentation?
+
+    var isWorking: Bool { presentation == .working }
+
+    var visibleFrame: NSRect? {
+        guard let panel, panel.isVisible else { return nil }
+        return panel.frame
+    }
+
+    func show(_ presentation: TranslationPresentation, avoiding other: NSRect?) {
         let isUpdate = panel?.isVisible == true
         let panel = panel ?? makePanel()
         self.panel = panel
+        self.presentation = presentation
 
         let content = FirstClickHostingView(
             rootView: TranslationPanelView(presentation: presentation, onClose: { [weak self] in self?.close() })
         )
         panel.contentView = content
         panel.setContentSize(content.fittingSize)
-        place(panel, besidePointer: !isUpdate)
+        place(panel, besidePointer: !isUpdate, avoiding: other)
         panel.orderFrontRegardless()
 
         installDismissMonitor()
@@ -41,6 +70,7 @@ final class TranslationPanelController {
         autoDismiss?.cancel()
         if let dismissMonitor { NSEvent.removeMonitor(dismissMonitor) }
         dismissMonitor = nil
+        presentation = nil
         panel?.orderOut(nil)
     }
 
@@ -60,30 +90,41 @@ final class TranslationPanelController {
         return panel
     }
 
-    private func place(_ panel: NSPanel, besidePointer: Bool) {
+    private func place(_ panel: NSPanel, besidePointer: Bool, avoiding other: NSRect?) {
         let size = panel.frame.size
         let pointer = NSEvent.mouseLocation
         var origin = besidePointer
             ? NSPoint(x: pointer.x + 12, y: pointer.y - size.height - 12)
             : panel.frame.origin
+        if let other, NSRect(origin: origin, size: size).intersects(other) {
+            origin.y = other.minY - size.height - 8
+        }
         let anchor = besidePointer ? pointer : origin
         let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main
         if let visible = screen?.visibleFrame {
             origin.x = max(visible.minX + 8, min(origin.x, visible.maxX - size.width - 8))
+            // No room underneath the other panel: go above it.
+            if let other, origin.y < visible.minY + 8 { origin.y = other.maxY + 8 }
             origin.y = max(visible.minY + 8, min(origin.y, visible.maxY - size.height - 8))
         }
         panel.setFrameOrigin(origin)
     }
 
-    /// A click elsewhere or Esc closes the panel. This only observes; the click and the key
-    /// still reach the app they were meant for.
+    /// Esc closes the panel. A click elsewhere does too, except for highlighted text, which the
+    /// user closes. This only observes; the click and the key still reach the app they were
+    /// meant for.
     private func installDismissMonitor() {
         guard dismissMonitor == nil else { return }
         dismissMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .keyDown]
         ) { [weak self] event in
-            guard event.type != .keyDown || event.keyCode == 0x35 else { return }
-            MainActorAction.run { self?.close() }
+            let isKey = event.type == .keyDown
+            guard !isKey || event.keyCode == 0x35 else { return }
+            MainActorAction.run {
+                guard let self else { return }
+                if !isKey, case .selection? = self.presentation { return }
+                self.close()
+            }
         }
     }
 
