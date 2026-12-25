@@ -14,6 +14,10 @@ occasionally X (Twitter) and similar sites, also in Brave.
 **Hard requirement:** all speech and text are processed on the Mac. The one network use is
 downloading language files, once, after the user asks for it.
 
+**Speed:** this is for live conversation, so translation must feel immediate. Targets, to be
+checked in Phase 0: a short message translates in under 0.5 seconds, and the English panel
+appears within 0.7 seconds of the shortcut.
+
 ## 1. Recommended approach
 
 | Question | Decision |
@@ -30,8 +34,8 @@ downloading language files, once, after the user asks for it.
 | Option | Verdict |
 |---|---|
 | **Apple Translation** | **Chosen.** Handles both directions with no bundled model or new package. Apple states translations are processed on the user's device. It may collect usage metrics (app ID and language pair), not the text. |
-| **Ollama on this Mac, as used by Dex Vox** | **First fallback.** Existing code covers both directions, but needs Ollama running with a model loaded, and is likely slower. |
-| **OPUS-MT, as used by Dexterpreter** | **Second fallback.** Fully self-contained, but needs a model per direction and an inference runtime added to this app. |
+| Ollama on this Mac, as used by Dex Vox | Ruled out by the project owner as too slow for live conversation. |
+| **OPUS-MT, as used by Dexterpreter** | **Only fallback.** Fully self-contained, but needs a model per direction and an inference runtime added to this app. |
 | Whisper's `translate` task | Only translates *into* English, and the bundled `tiny.en` is English-only. |
 | A server on another machine, including a remote Smart Cleanup address | Ruled out: text would leave the Mac. |
 
@@ -40,16 +44,9 @@ downloading language files, once, after the user asks for it.
 **[`westkitty/Dex_Vox`](https://github.com/westkitty/Dex_Vox)** already translates typed text
 English ↔ Spanish with a local Ollama model, in `cast_desk/text_translation.py`.
 
-| Piece | Use here |
-|---|---|
-| Translation prompt, JSON output schema, temperature 0 | **Reuse** if the Ollama fallback is needed; also a second system to compare in Phase 0 |
-| Treating the text as data, not instructions | **Reuse** in any language-model backend: a chat message could contain instructions |
-| `local_model.py` checks that reject cloud-hosted Ollama models | **Reuse**: a loopback address alone does not prove the model is local |
-| 400-character input limit, 55-second deadline | Too short and too slow for this use |
-| Spoken call translation through BlackHole | Separate feature (voice, not chat); leave it in Dex Vox |
-
-Dex Vox's documented installation runs its models on a separate Mac over SSH. That would not
-meet the requirement above, so a fallback must call Ollama on this Mac directly.
+It is not used here: a general chat model is too slow for this, and Dex Vox's documented
+installation runs its models on a separate Mac over SSH. Its spoken call translation through
+BlackHole is a separate feature (voice, not chat) and stays in Dex Vox.
 
 [`westkitty/spanish_translator`](https://github.com/westkitty/spanish_translator)
 (Dexterpreter) is an offline Android app: React and TypeScript, with models running through
@@ -63,8 +60,8 @@ Transformers.js. It turns Spanish **audio** into Spanish text and then English.
 | `sanitizeTranslation`, `restoreInvertedMarks` | Small enough to port to Swift, and needed only if OPUS-MT is used. |
 | `glossary.ts` | Not needed; DexDictate already has vocabulary correction. |
 
-A fallback would replace Apple Translation if the direct API fails in the background, Apple's
-quality is clearly worse, or no Apple component is acceptable. The OPUS-MT weights appear to be
+OPUS-MT would replace Apple Translation if the direct API fails in the background, Apple is too
+slow, its quality is clearly worse, or no Apple component is acceptable. The OPUS-MT weights appear to be
 CC BY 4.0, so shipping them would need attribution; confirm
 the license first.
 
@@ -235,6 +232,9 @@ only, **never simulated ⌘C**, which would disturb the clipboard on every highl
 hide their selection therefore still need the shortcut. Detect Spanish on device with
 `NLLanguageRecognizer`, and ignore single words, where detection is unreliable.
 
+**Speed.** Do not create a session per message. Keep one per direction, and prepare the
+English → Spanish session when the trigger is pressed, so it warms up while the user speaks.
+
 **Long selections.** Cap at about 5,000 characters and say when text was cut.
 
 ## 6. Failure behavior
@@ -263,11 +263,13 @@ shortcut matching in Phase 3, so it can ship before the speaking half if replies
   - translation still works with Wi-Fi off once the language files are installed;
   - highlighted *received* messages can be read in Zoom chat, a Brave meeting's chat and X,
     and whether each needs the ⌘C fallback;
-  - about 20 real sentences each way, Apple against Dex Vox's Ollama prompt and OPUS-MT,
+  - about 20 real sentences each way, Apple against OPUS-MT,
     scored with chrF and read by a
     Spanish speaker;
   - the Spanish download prompt works from the Settings window;
-  - time to translate a short sentence, first call and later calls;
+  - time to translate a short sentence, first call and later calls, against the speed targets;
+  - which strategy to use on macOS 26.4 or later: `lowLatency` unless `highFidelity` also meets
+    the targets;
   - `otool -L` shows Translation weak-linked, so macOS 14 still launches;
   - the CI image's SDK includes the macOS 26 API.
 
