@@ -34,6 +34,7 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
     private static let version: AsrModelVersion = .v3
 
     private var manager: AsrManager?
+    private let batchDecode = BoundedBatchDecode()
     public private(set) var isDownloading = false
     public private(set) var lastDownloadError: String?
 
@@ -46,6 +47,9 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
     public func healthCheck() -> TranscriptionProviderHealth {
         guard SystemInfo.isAppleSilicon else {
             return .unavailable("Parakeet requires Apple Silicon (Neural Engine).")
+        }
+        if batchDecode.isBusy {
+            return .unavailable("Parakeet is still finishing a previous decoder operation.")
         }
         if manager != nil {
             return .available()
@@ -104,8 +108,14 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
         guard let manager else {
             throw TranscriptionProviderError.unavailable(healthCheck().reason ?? "Parakeet is unavailable.")
         }
-        var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
-        let result = try await manager.transcribe(samples, decoderState: &state)
-        return result.text
+        let timeout = BoundedBatchDecode.timeoutNanoseconds(sampleCount: samples.count)
+        Safety.log("Dictation provider=parakeet stage=started", category: .transcription)
+        let text = try await batchDecode.run(timeoutNanoseconds: timeout) {
+            var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
+            let result = try await manager.transcribe(samples, decoderState: &state)
+            return result.text
+        }
+        Safety.log("Dictation provider=parakeet stage=returned", category: .transcription)
+        return text
     }
 }
