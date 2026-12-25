@@ -23,8 +23,10 @@ final class BoundedBatchDecode {
 
     var isBusy: Bool { activeID != nil }
 
+    /// How long to wait before falling back. Healthy decodes have taken 5 s at most, so 8 s is
+    /// enough up to 32 s of audio; longer recordings get a quarter of their length.
     static func timeoutNanoseconds(sampleCount: Int) -> UInt64 {
-        let seconds = min(120.0, max(12.0, Double(max(0, sampleCount)) / 16_000.0 * 0.5 + 8.0))
+        let seconds = min(120.0, max(8.0, Double(max(0, sampleCount)) / 16_000.0 * 0.25))
         return UInt64(seconds * 1_000_000_000)
     }
 

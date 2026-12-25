@@ -33,6 +33,11 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
 
     private static let version: AsrModelVersion = .v3
 
+    /// Recordings over 15 s are split into pieces. FluidAudio decodes up to four at once by
+    /// default; on an 8 GB Mac some of those recordings stalled for up to 90 s, while shorter,
+    /// single-piece ones never did. One at a time avoids the overlap.
+    private static let config = ASRConfig(parallelChunkConcurrency: 1)
+
     private var manager: AsrManager?
     private let batchDecode = BoundedBatchDecode()
     public private(set) var isDownloading = false
@@ -77,7 +82,7 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
         lastDownloadError = nil
         do {
             let models = try await AsrModels.downloadAndLoad(version: Self.version)
-            manager = AsrManager(models: models)
+            manager = AsrManager(config: Self.config, models: models)
         } catch {
             lastDownloadError = error.localizedDescription
             Safety.log("Parakeet model download/load failed: \(error.localizedDescription)", category: .transcription)

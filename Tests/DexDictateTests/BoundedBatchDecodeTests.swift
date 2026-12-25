@@ -45,8 +45,9 @@ final class BoundedBatchDecodeTests: XCTestCase {
     }
 
     func testDeadlineScalesWithRecordingLength() {
-        XCTAssertEqual(BoundedBatchDecode.timeoutNanoseconds(sampleCount: 0), 12_000_000_000)
-        XCTAssertEqual(BoundedBatchDecode.timeoutNanoseconds(sampleCount: 160_000), 13_000_000_000)
+        XCTAssertEqual(BoundedBatchDecode.timeoutNanoseconds(sampleCount: 0), 8_000_000_000)
+        XCTAssertEqual(BoundedBatchDecode.timeoutNanoseconds(sampleCount: 20 * 16_000), 8_000_000_000)
+        XCTAssertEqual(BoundedBatchDecode.timeoutNanoseconds(sampleCount: 60 * 16_000), 15_000_000_000)
         XCTAssertEqual(BoundedBatchDecode.timeoutNanoseconds(sampleCount: Int.max), 120_000_000_000)
     }
 
