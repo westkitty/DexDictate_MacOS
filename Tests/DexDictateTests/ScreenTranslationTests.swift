@@ -26,6 +26,15 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(messages[1].box, CGRect(x: 20, y: 16, width: 300, height: 31))
     }
 
+    /// The backup reader draws tighter boxes, which leaves bigger gaps between lines.
+    func testAWrappedMessageIsJoinedInBackupReadings() {
+        let messages = ScreenText.messages(from: [
+            line("Estuve trabajando todo el", x: 17, y: 121, width: 284, height: 14),
+            line("día y ahora estoy en casa.", x: 16, y: 138, width: 264, height: 14)
+        ])
+        XCTAssertEqual(messages.map(\.text), ["Estuve trabajando todo el día y ahora estoy en casa."])
+    }
+
     func testOnlyForeignTextIsTranslated() {
         func language(_ text: String) -> String? { ScreenText.foreignLanguage(of: text, among: ["es"]) }
         XCTAssertEqual(language("Hola, ¿cómo estás hoy?"), "es")
@@ -106,7 +115,10 @@ final class ScreenTranslatorTests: XCTestCase {
 
     func testForeignTextGetsALabelThatGoesWhenTheWindowChanges() async throws {
         let found = [hello, line("See you later, my friend!", x: 2, y: 22, width: 60)]
-        let sut = ScreenTranslator(service: TranslationService(translator: translator), rest: .zero) { _, _, _ in found }
+        let sut = ScreenTranslator(
+            service: TranslationService(translator: translator), rest: .zero,
+            reader: { _, _, _ in found }, backup: { _, _, _ in [] }
+        )
         try look(sut)
         try look(sut)
         try await waitUntil { !sut.labels.isEmpty }
@@ -118,28 +130,67 @@ final class ScreenTranslatorTests: XCTestCase {
 
     func testNothingIsReadWhileDictating() async throws {
         let text = hello
-        let sut = ScreenTranslator(service: TranslationService(translator: translator), rest: .zero) { _, _, _ in [text] }
+        let sut = ScreenTranslator(
+            service: TranslationService(translator: translator), rest: .zero,
+            reader: { _, _, _ in [text] }, backup: { _, _, _ in [] }
+        )
         for _ in 0..<3 { try look(sut, isBusy: true) }
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertTrue(sut.labels.isEmpty)
         XCTAssertTrue(translator.requests.isEmpty)
     }
 
-    func testReadingFailuresAreRetriedBeforeGivingUp() async throws {
-        let sut = ScreenTranslator(service: TranslationService(translator: translator), rest: .zero) { _, _, _ in
-            throw CocoaError(.featureUnsupported)
-        }
-        var failures = 0
-        sut.onFailure = { _ in failures += 1 }
+    func testTheBackupIsUsedUntilTheAccurateReaderIsReady() async throws {
+        let rough = line("Holai, ¿cómo estás hoy?", x: 2, y: 2, width: 60), exact = hello
+        let sut = ScreenTranslator(
+            service: TranslationService(translator: translator), rest: .zero,
+            reader: { _, _, _ in
+                try await Task.sleep(for: .milliseconds(300))
+                return [exact]
+            },
+            backup: { _, _, _ in [rough] }
+        )
         try look(sut)
         try look(sut)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(failures, 0)
-        for _ in 0..<2 {
+        try await waitUntil { sut.labels.first?.source == rough }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(sut.labels.first?.source, rough, "Labels stay until the window is read again")
+        try look(sut)
+        try await waitUntil { sut.labels.first?.source == exact }
+    }
+
+    func testTheBackupStaysWhenTheAccurateReaderIsStuck() async throws {
+        let text = hello
+        let sut = ScreenTranslator(
+            service: TranslationService(translator: translator), rest: .zero,
+            reader: { _, _, _ in throw CocoaError(.featureUnsupported) }, backup: { _, _, _ in [text] }
+        )
+        var notices = 0, failures: [String] = []
+        sut.onReaderStuck = { notices += 1 }
+        sut.onFailure = { failures.append($0) }
+        for _ in 0..<8 {
             try look(sut)
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(30))
         }
-        XCTAssertEqual(failures, 1)
+        XCTAssertEqual(sut.labels.map(\.source), [text])
+        XCTAssertEqual(notices, 1)
+        XCTAssertEqual(failures, [])
+    }
+
+    func testAClearMessageIsShownWhenNoReaderWorks() async throws {
+        let sut = ScreenTranslator(
+            service: TranslationService(translator: translator), rest: .zero,
+            reader: { _, _, _ in throw CocoaError(.featureUnsupported) },
+            backup: { _, _, _ in throw CocoaError(.featureUnsupported) }
+        )
+        var failures: [String] = []
+        sut.onFailure = { failures.append($0) }
+        for _ in 0..<8 where failures.isEmpty {
+            try look(sut)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertEqual(failures, [ScreenTextReader.NotReady().localizedDescription])
+        XCTAssertTrue(failures[0].contains("Quit and reopen DexDictate"))
     }
 
     func testNamesAndSharedWordsGetNoLabel() {

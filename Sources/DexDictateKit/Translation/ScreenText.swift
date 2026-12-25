@@ -30,7 +30,7 @@ public struct ScreenText: Equatable, Sendable {
                 let last = candidate.lastLine, height = candidate.message.lineHeight
                 return abs(last.minX - line.box.minX) < height * 0.5
                     && (height * 0.4...height * 1.3).contains(line.lineHeight)
-                    && (height * 0.6...height * 1.15).contains(line.box.maxY - last.maxY)
+                    && (height * 0.6...height * 1.25).contains(line.box.maxY - last.maxY)
                     && last.width > max(height * 10, widest * 0.8)
                     && !".!?…".contains(candidate.message.text.last ?? " ")
             }
@@ -59,15 +59,25 @@ public struct ScreenText: Equatable, Sendable {
 
 /// Reads text from a picture on this Mac with Apple's Vision framework.
 public enum ScreenTextReader {
+    /// Shown when no reader works. A stuck reader has only recovered by restarting the app.
+    struct NotReady: LocalizedError {
+        var errorDescription: String? { "Apple's text reader didn't start. Quit and reopen DexDictate, then try again." }
+    }
+
     /// `size` is the window's size in points; the picture may have more pixels than that.
-    public static func messages(in image: CGImage, size: CGSize, languages: [String]) async throws -> [ScreenText] {
+    /// `isBackup` uses Apple's faster reader. It makes more mistakes and knows fewer languages, but
+    /// works while the accurate one is stuck.
+    static func messages(
+        in image: CGImage, size: CGSize, languages: [String], isBackup: Bool = false
+    ) async throws -> [ScreenText] {
         try await Task.detached(priority: .utility) {
             let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
+            request.recognitionLevel = isBackup ? .fast : .accurate
             request.usesLanguageCorrection = true
-            request.recognitionLanguages = recognitionLanguages(
-                for: languages, supported: try request.supportedRecognitionLanguages()
-            )
+            let supported = try request.supportedRecognitionLanguages()
+            // Reading Greek, say, with a reader that doesn't know it gives nonsense.
+            if isBackup, recognitionLanguages(for: languages, supported: supported).count < 2 { throw NotReady() }
+            request.recognitionLanguages = recognitionLanguages(for: languages, supported: supported)
             try VNImageRequestHandler(cgImage: image).perform([request])
             let lines = (request.results ?? []).compactMap { observation -> ScreenText? in
                 guard let best = observation.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
@@ -172,7 +182,6 @@ struct ScreenChangeTracker {
     }
 
     mutating func markRead() { lastRead = latest }
-    mutating func markUnread() { lastRead = nil }
 
     var needsReading: Bool {
         guard let latest, let previous else { return false }

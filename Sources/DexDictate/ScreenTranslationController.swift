@@ -42,7 +42,10 @@ final class ScreenTranslationController {
             self?.say(message)
         }
         translator.onSlowStart = { [weak self] in
-            self?.say("Getting the text reader ready. The first time can take a minute or two.")
+            self?.say("Getting a better text reader ready, which can take a few minutes. Until then, expect some mistakes.")
+        }
+        translator.onReaderStuck = { [weak self] in
+            self?.say("The better text reader didn't start, so expect some mistakes. Quitting and reopening DexDictate may help.")
         }
         settingObserver = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)
