@@ -238,6 +238,8 @@ final class InputMonitor {
             return false
         case .began(.selection):
             Task { @MainActor in await SelectionTranslationController.shared.translateSelection() }
+        case .began(.screen):
+            MainActorAction.run { TranslationService.shared.toggleScreen?() }
         case .began(.speak):
             MainActorDispatch.async { [weak self] in
                 if isHoldToTalk {

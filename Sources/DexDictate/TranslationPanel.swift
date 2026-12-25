@@ -10,6 +10,7 @@ final class TranslationPanelController {
     private let readingPanel = TranslationPanelWindow()
     private let noticePanel = TranslationPanelWindow()
     private let shiftHighlightMonitor = ShiftHighlightMonitor()
+    private let screenTranslation = ScreenTranslationController()
     private var readingList = TranslationReadingList()
     private var readingTimer: Task<Void, Never>?
     private var noticeTimer: Task<Void, Never>?
@@ -20,6 +21,7 @@ final class TranslationPanelController {
     func start() {
         TranslationService.shared.presenter = { [weak self] in self?.show($0) }
         shiftHighlightMonitor.start()
+        TranslationService.shared.toggleScreen = { [weak self] in self?.screenTranslation.toggle() }
         readingPanel.onClickElsewhere = { [weak self] in
             // With translations in it, only the user closes this panel.
             if self?.readingList.entries.isEmpty == true { self?.closeReading() }
@@ -35,7 +37,8 @@ final class TranslationPanelController {
         }
 
         if UserDefaults.standard.bool(forKey: TranslationPreferences.speakKey)
-            || UserDefaults.standard.bool(forKey: TranslationPreferences.selectionKey) {
+            || UserDefaults.standard.bool(forKey: TranslationPreferences.selectionKey)
+            || TranslationPreferences.isScreenEnabled {
             Task { await TranslationService.shared.refreshReadiness() }
         }
     }

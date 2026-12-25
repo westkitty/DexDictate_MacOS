@@ -38,7 +38,16 @@ struct ShortcutPress: Equatable {
 }
 
 public enum TranslationShortcutAction: Equatable, Sendable {
-    case speak, selection
+    case speak, selection, screen
+
+    /// How the feature is named in Settings.
+    var featureName: String {
+        switch self {
+        case .speak: return "Speak → Translate"
+        case .selection: return "Highlight → English"
+        case .screen: return "Window → English"
+        }
+    }
 }
 
 /// The user's choices, read once per event.
@@ -48,12 +57,15 @@ struct TranslationShortcuts {
     let speak: AppSettings.UserShortcut?
     /// `nil` when the feature is off.
     let selection: AppSettings.UserShortcut?
+    /// `nil` when the feature is off.
+    var screen: AppSettings.UserShortcut?
 
     static func current(trigger: AppSettings.UserShortcut) -> TranslationShortcuts {
         TranslationShortcuts(
             trigger: trigger,
             speak: TranslationPreferences.isSpeakEnabled ? TranslationPreferences.speakShortcut : nil,
-            selection: TranslationPreferences.isSelectionEnabled ? TranslationPreferences.selectionShortcut : nil
+            selection: TranslationPreferences.isSelectionEnabled ? TranslationPreferences.selectionShortcut : nil,
+            screen: TranslationPreferences.isScreenEnabled ? TranslationPreferences.screenShortcut : nil
         )
     }
 
@@ -64,6 +76,7 @@ struct TranslationShortcuts {
         guard !press.matchesExactly(trigger) else { return nil }
         if let speak, press.matchesExactly(speak) { return .speak }
         if let selection, press.matchesExactly(selection) { return .selection }
+        if let screen, press.matchesExactly(screen) { return .screen }
         return nil
     }
 }
@@ -175,7 +188,7 @@ public enum TranslationShortcutPolicy {
         with shortcut: AppSettings.UserShortcut,
         for action: TranslationShortcutAction,
         trigger: AppSettings.UserShortcut,
-        otherShortcut: AppSettings.UserShortcut
+        taken: [TranslationShortcutAction: AppSettings.UserShortcut]
     ) -> String? {
         var candidate = shortcut
         candidate.modifiers = standardModifiers(shortcut.modifiers)
@@ -186,10 +199,8 @@ public enum TranslationShortcutPolicy {
         if isSame(candidate, trigger) {
             return "That's your dictation trigger. Choose something different."
         }
-        if isSame(candidate, otherShortcut) {
-            return action == .speak
-                ? "Highlight → English already uses that. Choose something different."
-                : "Speak → Translate already uses that. Choose something different."
+        if let other = taken.first(where: { $0.key != action && isSame(candidate, $0.value) }) {
+            return "\(other.key.featureName) already uses that. Choose something different."
         }
         guard let key = candidate.keyCode else { return nil }
         if candidate.modifiers == command, key == Key.copy || key == Key.paste {

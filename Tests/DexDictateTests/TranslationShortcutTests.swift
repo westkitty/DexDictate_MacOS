@@ -107,7 +107,7 @@ final class TranslationShortcutProblemTests: XCTestCase {
         _ shortcut: AppSettings.UserShortcut,
         other: AppSettings.UserShortcut = TranslationPreferences.defaultSelectionShortcut
     ) -> String? {
-        TranslationShortcutPolicy.problem(with: shortcut, for: .speak, trigger: middleMouse, otherShortcut: other)
+        TranslationShortcutPolicy.problem(with: shortcut, for: .speak, trigger: middleMouse, taken: [.selection: other])
     }
 
     func testUsableShortcutsAreAccepted() {

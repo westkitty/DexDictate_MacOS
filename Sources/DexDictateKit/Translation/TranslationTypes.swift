@@ -103,7 +103,7 @@ public enum TranslationPresentation: Equatable {
     case message(String)
 }
 
-/// Both switches are off until the user turns them on. Read from the event tap, so these are
+/// Every feature is off until the user turns it on. Read from the event tap, so these are
 /// plain `UserDefaults` lookups rather than a main-actor settings object.
 public enum TranslationPreferences {
     public static let speakKey = "translationSpeakSpanishEnabled"
@@ -113,11 +113,24 @@ public enum TranslationPreferences {
     public static let speakLanguageKey = "translationSpeakLanguage"
     public static let speakShortcutKey = "translationSpeakShortcut"
     public static let selectionShortcutKey = "translationSelectionShortcut"
+    public static let screenKey = "translationScreenEnabled"
+    public static let screenShortcutKey = "translationScreenShortcut"
 
     /// ⌃⌥T
     public static let defaultSelectionShortcut = AppSettings.UserShortcut(
         keyCode: 0x11, mouseButton: nil, modifiers: 0xC0000, displayString: "Ctrl+Opt+T"
     )
+
+    /// ⌃⌥R
+    public static let defaultScreenShortcut = AppSettings.UserShortcut(
+        keyCode: 0x0F, mouseButton: nil, modifiers: 0xC0000, displayString: "Ctrl+Opt+R"
+    )
+
+    public static var isScreenEnabled: Bool { UserDefaults.standard.bool(forKey: screenKey) }
+
+    public static var screenShortcut: AppSettings.UserShortcut {
+        decode(UserDefaults.standard.data(forKey: screenShortcutKey)) ?? defaultScreenShortcut
+    }
 
     static var isSpeakEnabled: Bool { UserDefaults.standard.bool(forKey: speakKey) }
     static var isSelectionEnabled: Bool { UserDefaults.standard.bool(forKey: selectionKey) }
@@ -159,7 +172,8 @@ public enum TranslationPreferences {
 
     static func reset() {
         for key in [
-            speakKey, selectionKey, shiftHighlightKey, languagesKey, speakLanguageKey, speakShortcutKey, selectionShortcutKey
+            speakKey, selectionKey, shiftHighlightKey, languagesKey, speakLanguageKey, speakShortcutKey, selectionShortcutKey,
+            screenKey, screenShortcutKey
         ] {
             UserDefaults.standard.removeObject(forKey: key)
         }

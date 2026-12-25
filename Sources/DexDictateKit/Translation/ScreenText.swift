@@ -1,0 +1,199 @@
+import CoreGraphics
+import Foundation
+import NaturalLanguage
+import Vision
+
+/// Text found in a picture of a window. `box` is in window points, measured from the top left.
+public struct ScreenText: Equatable, Sendable {
+    public var text: String
+    public var box: CGRect
+    /// Height of one line, for choosing a matching font size.
+    public var lineHeight: CGFloat
+
+    public init(text: String, box: CGRect, lineHeight: CGFloat) {
+        self.text = text
+        self.box = box
+        self.lineHeight = lineHeight
+    }
+
+    /// Joins the lines of a wrapped message so it is translated as a whole. A line only continues
+    /// the one above if it starts at the same edge, is one line further down, and the line above was
+    /// long enough to have wrapped. That keeps a sender's name apart from a short message.
+    static func messages(from lines: [ScreenText]) -> [ScreenText] {
+        var messages: [(message: ScreenText, lastLine: CGRect)] = []
+        for line in lines.sorted(by: { $0.box.minY < $1.box.minY }) {
+            let above = messages.lastIndex { candidate in
+                // A line such as "casa." has a much lower box than one with tall letters.
+                let last = candidate.lastLine, height = candidate.message.lineHeight
+                return abs(last.minX - line.box.minX) < height * 0.5
+                    && (height * 0.4...height * 1.3).contains(line.lineHeight)
+                    && (height * 0.6...height * 1.15).contains(line.box.maxY - last.maxY)
+                    && last.width > height * 10
+                    && last.maxX > line.box.maxX - height * 2
+            }
+            if let above {
+                messages[above].message.text += " " + line.text
+                messages[above].message.box = messages[above].message.box.union(line.box)
+                messages[above].lastLine = line.box
+            } else {
+                messages.append((line, line.box))
+            }
+        }
+        return messages.map(\.message)
+    }
+
+    /// Which added language `text` is in, or `nil` if it looks English or isn't really text.
+    static func foreignLanguage(of text: String, among languages: [String]) -> String? {
+        guard text.filter(\.isLetter).count >= 3, !text.contains("://") else { return nil }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = [.english] + languages.map(TranslationLanguages.recognizerLanguage)
+        recognizer.processString(text)
+        guard let best = recognizer.languageHypotheses(withMaximum: 1).first,
+              best.key != .english, best.value >= 0.6 else { return nil }
+        return languages.first { TranslationLanguages.recognizerLanguage($0) == best.key }
+    }
+}
+
+/// Reads text from a picture on this Mac with Apple's Vision framework.
+public enum ScreenTextReader {
+    /// `size` is the window's size in points; the picture may have more pixels than that.
+    public static func messages(in image: CGImage, size: CGSize, languages: [String]) async throws -> [ScreenText] {
+        try await Task.detached(priority: .utility) {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            request.recognitionLanguages = recognitionLanguages(
+                for: languages, supported: try request.supportedRecognitionLanguages()
+            )
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            let lines = (request.results ?? []).compactMap { observation -> ScreenText? in
+                guard let best = observation.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
+                let box = observation.boundingBox
+                let frame = CGRect(
+                    x: box.minX * size.width, y: (1 - box.maxY) * size.height,
+                    width: box.width * size.width, height: box.height * size.height
+                )
+                return ScreenText(text: best.string, box: frame, lineHeight: frame.height)
+            }
+            return ScreenText.messages(from: lines)
+        }.value
+    }
+
+    /// Vision wants "es-ES" where Settings stores "es". English is read too, so it isn't
+    /// misread as something else.
+    static func recognitionLanguages(for languages: [String], supported: [String]) -> [String] {
+        (languages + ["en"]).compactMap { language in
+            let wanted = Locale.Language(identifier: language)
+            let matches = supported.filter {
+                Locale.Language(identifier: $0).languageCode == wanted.languageCode
+            }
+            return matches.first { Locale.Language(identifier: $0).script == wanted.script } ?? matches.first
+        }
+    }
+}
+
+/// A coarse grey picture of a window, for noticing cheaply which parts changed.
+struct ScreenGrid: Equatable {
+    static let tile = CGSize(width: 40, height: 20)
+    private static let samplesPerSide = 4
+    /// Above a blinking text cursor, well below a changed line of text.
+    private static let threshold = 128
+
+    let columns: Int
+    let rows: Int
+    private let samples: [UInt8]
+
+    init?(image: CGImage, size: CGSize) {
+        let columns = max(1, Int((size.width / Self.tile.width).rounded(.up)))
+        let rows = max(1, Int((size.height / Self.tile.height).rounded(.up)))
+        let width = columns * Self.samplesPerSide, height = rows * Self.samplesPerSide
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let didDraw = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else { return false }
+            context.interpolationQuality = .medium
+            // Row 0 of the buffer is the top of the picture.
+            let scale = CGSize(
+                width: CGFloat(width) / (CGFloat(columns) * Self.tile.width),
+                height: CGFloat(height) / (CGFloat(rows) * Self.tile.height)
+            )
+            let drawn = CGSize(width: size.width * scale.width, height: size.height * scale.height)
+            context.draw(image, in: CGRect(origin: CGPoint(x: 0, y: CGFloat(height) - drawn.height), size: drawn))
+            return true
+        }
+        guard didDraw else { return nil }
+        self.columns = columns
+        self.rows = rows
+        samples = pixels
+    }
+
+    init(columns: Int, rows: Int, tileValue: (Int, Int) -> UInt8) {
+        self.columns = columns
+        self.rows = rows
+        let side = Self.samplesPerSide
+        var values: [UInt8] = []
+        for row in 0..<rows * side {
+            for column in 0..<columns * side { values.append(tileValue(column / side, row / side)) }
+        }
+        samples = values
+    }
+
+    func isSameSize(as other: ScreenGrid) -> Bool { columns == other.columns && rows == other.rows }
+
+    func differs(from other: ScreenGrid, column: Int, row: Int) -> Bool {
+        guard isSameSize(as: other) else { return true }
+        let side = Self.samplesPerSide
+        var difference = 0
+        for y in row * side..<(row + 1) * side {
+            for x in column * side..<(column + 1) * side {
+                let index = y * columns * side + x
+                difference += abs(Int(samples[index]) - Int(other.samples[index]))
+            }
+        }
+        return difference > Self.threshold
+    }
+}
+
+/// Decides when a window needs reading again. Parts that never hold still, such as video, don't
+/// count; text that is scrolling is read once it stops.
+struct ScreenChangeTracker {
+    private var latest: ScreenGrid?
+    private var previous: ScreenGrid?
+    private var lastRead: ScreenGrid?
+
+    mutating func add(_ grid: ScreenGrid) {
+        previous = latest
+        latest = grid
+    }
+
+    mutating func markRead() { lastRead = latest }
+    mutating func markUnread() { lastRead = nil }
+
+    var needsReading: Bool {
+        guard let latest, let previous else { return false }
+        guard let lastRead, lastRead.isSameSize(as: latest) else { return latest.isSameSize(as: previous) }
+        for row in 0..<latest.rows {
+            for column in 0..<latest.columns
+            where latest.differs(from: lastRead, column: column, row: row)
+                && !latest.differs(from: previous, column: column, row: row) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Whether what was read inside `box` may no longer be there.
+    func hasChanged(in box: CGRect) -> Bool {
+        guard let latest, let lastRead, latest.isSameSize(as: lastRead) else { return true }
+        let tile = ScreenGrid.tile
+        let columns = max(0, Int(box.minX / tile.width))...max(0, Int(box.maxX / tile.width))
+        let rows = max(0, Int(box.minY / tile.height))...max(0, Int(box.maxY / tile.height))
+        return rows.contains { row in
+            row < latest.rows && columns.contains { column in
+                column < latest.columns && latest.differs(from: lastRead, column: column, row: row)
+            }
+        }
+    }
+}

@@ -52,7 +52,7 @@ public enum TranslationLanguages {
         return languages.first { recognizerLanguage($0) == detected } ?? favourite
     }
 
-    private static func recognizerLanguage(_ identifier: String) -> NLLanguage {
+    static func recognizerLanguage(_ identifier: String) -> NLLanguage {
         let language = Locale.Language(identifier: identifier)
         let code = language.languageCode?.identifier ?? identifier
         guard code == "zh" else { return NLLanguage(rawValue: code) }

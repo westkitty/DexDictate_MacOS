@@ -14,6 +14,9 @@ public final class TranslationService: ObservableObject {
     /// Set by the app to show results in the translation panel.
     public var presenter: ((TranslationPresentation) -> Void)?
 
+    /// Set by the app to start or stop translating the window in front.
+    public var toggleScreen: (() -> Void)?
+
     private let translator: TextTranslating
     private let timeLimit: Duration
     private let recheckDelay: Duration

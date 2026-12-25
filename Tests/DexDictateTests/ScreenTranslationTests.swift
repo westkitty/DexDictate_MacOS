@@ -1,0 +1,163 @@
+import CoreGraphics
+import XCTest
+@testable import DexDictateKit
+
+private func line(_ text: String, x: CGFloat = 20, y: CGFloat, width: CGFloat, height: CGFloat = 16) -> ScreenText {
+    ScreenText(text: text, box: CGRect(x: x, y: y, width: width, height: height), lineHeight: height)
+}
+
+final class ScreenTextTests: XCTestCase {
+    func testAWrappedMessageIsJoinedAndNamesStaySeparate() {
+        let messages = ScreenText.messages(from: [
+            line("Carlos", y: 0, width: 40, height: 12),
+            line("Estuve trabajando todo el día y ahora estoy en", y: 16, width: 300),
+            line("casa.", y: 38, width: 36, height: 9),
+            line("Javier", y: 70, width: 36, height: 12),
+            line("Hola", y: 86, width: 30),
+            line("That sounds great, see you later!", y: 110, width: 210, height: 19),
+            line("Luis", y: 140, width: 24, height: 12)
+        ])
+        XCTAssertEqual(messages.map(\.text), [
+            "Carlos", "Estuve trabajando todo el día y ahora estoy en casa.", "Javier", "Hola",
+            "That sounds great, see you later!", "Luis"
+        ])
+        XCTAssertEqual(messages[1].box, CGRect(x: 20, y: 16, width: 300, height: 31))
+    }
+
+    func testOnlyForeignTextIsTranslated() {
+        func language(_ text: String) -> String? { ScreenText.foreignLanguage(of: text, among: ["es"]) }
+        XCTAssertEqual(language("Hola, ¿cómo estás hoy?"), "es")
+        XCTAssertNil(language("That sounds great, see you later!"))
+        XCTAssertNil(language("12:45"))
+        XCTAssertNil(language("https://ejemplo.com/hola"))
+    }
+
+    func testVisionLanguagesIncludeEnglish() {
+        let languages = ScreenTextReader.recognitionLanguages(
+            for: ["es", "zh-TW", "xx"], supported: ["en-US", "es-ES", "zh-Hans", "zh-Hant"]
+        )
+        XCTAssertEqual(languages, ["es-ES", "zh-Hant", "en-US"])
+    }
+}
+
+final class ScreenChangeTrackerTests: XCTestCase {
+    /// `video` changes the first tile, `text` the last one.
+    private func grid(video: UInt8 = 0, text: UInt8 = 0) -> ScreenGrid {
+        ScreenGrid(columns: 3, rows: 1) { column, _ in column == 0 ? video : (column == 2 ? text : 0) }
+    }
+
+    private let textBox = CGRect(x: 90, y: 2, width: 20, height: 10)
+
+    func testReadsOnceThenOnlyAfterTextChangesAndSettles() {
+        var tracker = ScreenChangeTracker()
+        tracker.add(grid())
+        tracker.add(grid())
+        XCTAssertTrue(tracker.needsReading, "First look")
+        tracker.markRead()
+        tracker.add(grid())
+        XCTAssertFalse(tracker.needsReading)
+        XCTAssertFalse(tracker.hasChanged(in: textBox))
+
+        tracker.add(grid(text: 200))
+        XCTAssertFalse(tracker.needsReading, "Still moving")
+        XCTAssertTrue(tracker.hasChanged(in: textBox), "The old label goes at once")
+        tracker.add(grid(text: 200))
+        XCTAssertTrue(tracker.needsReading)
+    }
+
+    func testVideoNeitherTriggersReadingNorHidesText() {
+        var tracker = ScreenChangeTracker()
+        tracker.add(grid())
+        tracker.markRead()
+        for shade in [UInt8(50), 100, 150] {
+            tracker.add(grid(video: shade))
+            XCTAssertFalse(tracker.needsReading)
+            XCTAssertFalse(tracker.hasChanged(in: textBox))
+        }
+    }
+}
+
+@MainActor
+final class ScreenTranslatorTests: XCTestCase {
+    private let translator = FakeTranslator()
+    private let size = CGSize(width: 80, height: 40)
+    private let hello = line("Hola, ¿cómo estás hoy?", x: 2, y: 2, width: 60)
+
+    private func image(shade: CGFloat = 1) throws -> CGImage {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        context.setFillColor(gray: shade, alpha: 1)
+        context.fill(CGRect(origin: .zero, size: size))
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition(), "Timed out waiting")
+    }
+
+    private func look(_ sut: ScreenTranslator, shade: CGFloat = 1, isBusy: Bool = false) throws {
+        sut.update(with: try image(shade: shade), size: size, isBusy: isBusy)
+    }
+
+    func testForeignTextGetsALabelThatGoesWhenTheWindowChanges() async throws {
+        let found = [hello, line("See you later, my friend!", x: 2, y: 22, width: 60)]
+        let sut = ScreenTranslator(service: TranslationService(translator: translator), rest: .zero) { _, _, _ in found }
+        try look(sut)
+        try look(sut)
+        try await waitUntil { !sut.labels.isEmpty }
+        XCTAssertEqual(sut.labels.map(\.english), ["es:Hola, ¿cómo estás hoy?"])
+
+        try look(sut, shade: 0)
+        XCTAssertTrue(sut.labels.isEmpty)
+    }
+
+    func testNothingIsReadWhileDictating() async throws {
+        let text = hello
+        let sut = ScreenTranslator(service: TranslationService(translator: translator), rest: .zero) { _, _, _ in [text] }
+        for _ in 0..<3 { try look(sut, isBusy: true) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(sut.labels.isEmpty)
+        XCTAssertTrue(translator.requests.isEmpty)
+    }
+
+    func testReadingFailuresAreRetriedBeforeGivingUp() async throws {
+        let sut = ScreenTranslator(service: TranslationService(translator: translator), rest: .zero) { _, _, _ in
+            throw CocoaError(.featureUnsupported)
+        }
+        var failures = 0
+        sut.onFailure = { _ in failures += 1 }
+        try look(sut)
+        try look(sut)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(failures, 0)
+        for _ in 0..<2 {
+            try look(sut)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(failures, 1)
+    }
+
+    func testNamesAndSharedWordsGetNoLabel() {
+        XCTAssertFalse(ScreenTranslator.isWorthShowing("Carlos", for: "Carlos"))
+        XCTAssertFalse(ScreenTranslator.isWorthShowing("Jose!", for: "José"))
+        XCTAssertTrue(ScreenTranslator.isWorthShowing("Hello", for: "Hola"))
+    }
+}
+
+final class ScreenShortcutTests: XCTestCase {
+    func testTheHotkeyOnlyWorksWhileTheFeatureIsOn() {
+        let press = ShortcutPress(input: .key(0x0F), phase: .down, modifiers: 0xC0000)
+        let trigger = AppSettings.UserShortcut.defaultMiddleMouse
+        var shortcuts = TranslationShortcuts(trigger: trigger, speak: nil, selection: nil)
+        XCTAssertNil(shortcuts.action(for: press))
+        shortcuts.screen = TranslationPreferences.defaultScreenShortcut
+        XCTAssertEqual(shortcuts.action(for: press), .screen)
+        XCTAssertNil(TranslationShortcutPolicy.problem(
+            with: TranslationPreferences.defaultScreenShortcut, for: .screen, trigger: trigger,
+            taken: [.selection: TranslationPreferences.defaultSelectionShortcut]
+        ))
+    }
+}

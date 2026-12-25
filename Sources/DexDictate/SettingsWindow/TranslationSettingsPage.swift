@@ -11,6 +11,8 @@ struct TranslationSettingsPage: View {
     @AppStorage(TranslationPreferences.speakLanguageKey) private var storedSpeakLanguage = ""
     @AppStorage(TranslationPreferences.speakShortcutKey) private var speakShortcutData = Data()
     @AppStorage(TranslationPreferences.selectionShortcutKey) private var selectionShortcutData = Data()
+    @AppStorage(TranslationPreferences.screenKey) private var isScreenEnabled = false
+    @AppStorage(TranslationPreferences.screenShortcutKey) private var screenShortcutData = Data()
     @ObservedObject private var service = TranslationService.shared
     @ObservedObject private var settings = AppSettings.shared
 
@@ -50,6 +52,7 @@ struct TranslationSettingsPage: View {
                 Divider()
                 speakSection
                 selectionSection
+                screenSection
                 Divider()
                 testSection
                 timings
@@ -166,12 +169,37 @@ struct TranslationSettingsPage: View {
         }
     }
 
+    private var screenShortcut: AppSettings.UserShortcut {
+        TranslationPreferences.decode(screenShortcutData) ?? TranslationPreferences.defaultScreenShortcut
+    }
+
+    private var screenSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Window → English", isOn: $isScreenEnabled)
+                .disabled(!canEnable)
+            ShortcutRecorder(title: "Hotkey:", displayString: screenShortcut.displayString) { candidate in
+                if let problem = problem(with: candidate, for: .screen) { return .init(wasSaved: false, message: problem) }
+                screenShortcutData = TranslationPreferences.encode(candidate)
+                return .init(wasSaved: true, message: nil)
+            }
+            if screenShortcut != TranslationPreferences.defaultScreenShortcut {
+                Button("Use Control-Option-R") { screenShortcutData = Data() }
+                    .controlSize(.small)
+            }
+            note("Click a window, then press the hotkey. Text in your added languages is covered with English in red until you press it again.")
+            note("macOS asks for Screen Recording the first time. DexDictate only looks at the window you picked, reads it on this Mac and doesn't save pictures.")
+            if let problem = problem(with: screenShortcut, for: .screen) {
+                WarningCallout(text: problem)
+            }
+        }
+    }
+
     private func problem(with shortcut: AppSettings.UserShortcut, for action: TranslationShortcutAction) -> String? {
         TranslationShortcutPolicy.problem(
             with: shortcut,
             for: action,
             trigger: settings.userShortcut,
-            otherShortcut: action == .speak ? selectionShortcut : speakShortcut
+            taken: [.speak: speakShortcut, .selection: selectionShortcut, .screen: screenShortcut]
         )
     }
 
