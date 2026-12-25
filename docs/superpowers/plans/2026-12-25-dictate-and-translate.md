@@ -1,19 +1,24 @@
-# Dictate & Translate: Design and Implementation Plan
+# Two-Way Translation (Dictate & Highlight): Design and Implementation Plan
 
 **Status:** proposed; no product code written yet.
 
-**Goal:** A second, separate trigger. Hold it, speak English, and the Spanish translation is
-pasted at the cursor. The existing trigger keeps pasting English exactly as it does today.
+**Goal:** hold a text conversation with a Spanish speaker, entirely on this Mac.
 
-**First language pair:** English → Spanish (`en` → `es`).
+- **Speak → Spanish.** A second trigger: hold it, speak English, and the Spanish is pasted at
+  the cursor. The existing trigger keeps pasting English exactly as it does today.
+- **Highlight → English.** Highlight a Spanish reply in any app to see it in English.
+
+**Hard requirement:** all speech and text are processed on the Mac. The one network use is
+downloading language files, once, after the user asks for it.
 
 ## 1. Recommended approach
 
 | Question | Decision |
 |---|---|
-| How is it invoked? | Its own shortcut, separate from the dictation trigger |
+| How is speech translated? | Its own trigger, separate from the dictation trigger |
+| How are replies translated? | Highlight + shortcut; optionally, highlighting alone |
 | What translates? | Apple's Translation framework, on device |
-| Minimum OS for this feature | macOS 26. The app itself stays at macOS 14 |
+| Minimum OS for these features | macOS 26. The app itself stays at macOS 14 |
 | If translation fails? | Paste nothing. Keep the English in history and say why |
 | What does history store? | Both the English and the Spanish |
 
@@ -21,10 +26,28 @@ pasted at the cursor. The existing trigger keeps pasting English exactly as it d
 
 | Option | Verdict |
 |---|---|
-| **Apple Translation** | **Chosen.** Apple states translations are processed on the user's device and that usage metrics it may collect exclude the text itself. No bundled model or new package. |
-| Whisper's `translate` task | Not possible: it only translates *into* English, and the bundled `tiny.en` is English-only. |
-| Smart Cleanup's OpenAI-compatible server | Possible later backend. Needs a running server, and may send text off the Mac. |
-| Bundled translation model | Adds a dependency and a model download. Reconsider only if quality fails. |
+| **Apple Translation** | **Chosen.** Handles both directions with no bundled model or new package. Apple states translations are processed on the user's device. It may collect usage metrics (app ID and language pair), not the text. |
+| **OPUS-MT, as used by Dexterpreter** | **Fallback.** Fully self-contained, but needs a model per direction and an inference runtime added to this app. |
+| Whisper's `translate` task | Only translates *into* English, and the bundled `tiny.en` is English-only. |
+| A translation server, including through Smart Cleanup | Ruled out: text could leave the Mac. |
+
+### What the existing Spanish project contributes
+
+[`westkitty/spanish_translator`](https://github.com/westkitty/spanish_translator)
+(Dexterpreter) is an offline Android app: React and TypeScript, with models running through
+Transformers.js. It turns Spanish **audio** into Spanish text and then English.
+
+| Piece | Use here |
+|---|---|
+| Translation model `Xenova/opus-mt-es-en` | Right direction for highlighted replies, wrong one for speech. The `Xenova/opus-mt-en-es` counterpart exists. |
+| `transcriber.worker.ts` | Not directly reusable: it runs in a web view, not in Swift. |
+| `chrf.ts` and the `eval/` format | **Reuse** to score Apple against OPUS-MT in Phase 0. Its only case is a demo, so real sentences are needed. |
+| `sanitizeTranslation`, `restoreInvertedMarks` | Small enough to port to Swift, and needed only if OPUS-MT is used. |
+| `glossary.ts` | Not needed; DexDictate already has vocabulary correction. |
+
+OPUS-MT would replace Apple Translation if the direct API fails in the background, Apple's
+quality is clearly worse, or no Apple component is acceptable. The weights appear to be
+CC BY 4.0, so shipping them would need attribution; confirm the license first.
 
 Availability, from Apple's documentation:
 
@@ -40,18 +63,34 @@ development Mac as macOS 26.5.1 with Xcode 26.
 
 ## 2. User experience
 
-1. **Settings → Translation** (new page): enable the feature, download Spanish, record a
-   shortcut, and run a "Translate a test phrase" check.
+### Speaking English, sending Spanish
+
+1. **Settings → Translation** (new page): enable the feature, download Spanish, record the
+   shortcuts, and run a "Translate a test phrase" check.
 2. Hold the translation trigger and speak. The HUD reads `Listening → Spanish`.
 3. Release. The HUD reads `Transcribing…`, then `Translating…`.
 4. The Spanish is inserted, with the same focus, secure-field, per-app, clipboard-restore and
    undo behavior as normal dictation.
 
+### Highlighting Spanish, reading English
+
+1. Highlight the reply in any app.
+2. Press the **Translate Selection** shortcut (suggested: ⌃⌥T).
+3. A small panel near the pointer shows the English, with a **Copy** button. Esc or a click
+   elsewhere closes it.
+
+**Translate on highlight** is an optional switch that removes step 2: the panel appears when
+the highlight is finished. It is off by default because it checks selections as you work. It
+acts only on text detected as Spanish.
+
+The panel never takes keyboard focus, so the reply box stays ready for the next dictation. The
+highlighted text is never changed, and neither text is saved to history.
+
 Rules:
 
-- The feature is off, with no shortcut assigned, until the user sets it up. ⇧ + the current
-  trigger is the suggested shortcut.
-- It uses the same `Hold to Talk` / `Click to Toggle` setting as dictation.
+- Both features are off, with no shortcuts assigned, until the user sets them up. ⇧ + the
+  current trigger is the suggested speaking shortcut.
+- Speaking uses the same `Hold to Talk` / `Click to Toggle` setting as dictation.
 - `Auto-paste` off still means nothing is pasted; the result goes to history.
 - The live caption stays in English, because it shows speech in progress.
 
@@ -65,10 +104,15 @@ Translation trigger ─┘                                      │
                                       │                     └─ translate ─► Spanish
                                       ▼                                        │
                               history + focus check + OutputCoordinator ◄──────┘
+
+Highlighted text ─► read selection ─► translate ─► English panel
 ```
 
 Commands, vocabulary and the profanity filter run on the English first. "Scratch that" and
 spoken punctuation therefore keep working, and corrected names reach the translator.
+
+Translating a selection does not touch the dictation engine, so it works while the engine is
+busy and cannot interrupt a recording.
 
 ## 4. Components
 
@@ -77,12 +121,15 @@ New, in `Sources/DexDictateKit/Translation/`:
 ```swift
 public enum DictationOutputMode: Equatable, Sendable {
     case dictate
-    case translate(to: TranslationTarget)
+    case translate(TranslationPair)
 }
 
-/// v1 has one case. Adding a language means adding a case and testing it.
-public enum TranslationTarget: String, Codable, CaseIterable, Sendable {
-    case spanish = "es"
+/// Adding a language means adding pairs and testing them.
+public struct TranslationPair: Hashable, Codable, Sendable {
+    public let source: String
+    public let target: String
+    public static let englishToSpanish = Self(source: "en", target: "es")
+    public static let spanishToEnglish = Self(source: "es", target: "en")
 }
 
 public enum TranslationReadiness: Equatable, Sendable {
@@ -90,35 +137,39 @@ public enum TranslationReadiness: Equatable, Sendable {
 }
 
 public protocol TextTranslating: Sendable {
-    func readiness(for target: TranslationTarget) async -> TranslationReadiness
-    func translate(_ text: String, to target: TranslationTarget) async throws -> String
+    func readiness(for pair: TranslationPair) async -> TranslationReadiness
+    func translate(_ text: String, using pair: TranslationPair) async throws -> String
 }
 ```
 
 - `AppleTextTranslator`: the `@available(macOS 26, *)` implementation.
 - `UnavailableTextTranslator`: used on older systems; always reports `unsupportedOS`.
-- `TranslationSettings`: enabled flag, target, shortcut. Separate from `AppSettings`, as
+- `SelectedTextReader`: gets the highlighted text from the frontmost app.
+- `SelectionTranslationController`: read, translate, show; a new request cancels the last.
+- `TranslationSettings`: enabled flags and shortcuts. Separate from `AppSettings`, as
   `SmartCleanupSettings` is, but **Restore Defaults must reset it too**.
+
+New, in `Sources/DexDictate/`: `TranslationPanel`, a non-activating panel like the floating HUD.
 
 Changes to existing files:
 
 | File | Change |
 |---|---|
-| `Permissions/InputMonitor.swift` | Match two shortcuts and pass the mode to the engine |
-| `TriggerShortcutConflictChecker.swift` | Reject a translation shortcut identical to the dictation trigger, and vice versa |
+| `Permissions/InputMonitor.swift` | Match three shortcuts; pass the mode to the engine or start a selection translation |
+| `TriggerShortcutConflictChecker.swift` | Reject shortcuts identical to one another |
 | `TranscriptionEngine.swift` | Carry the mode per utterance; add the asynchronous translate step |
 | `TranscriptionHistory.swift` | Optional `translation` (text + language) on `HistoryItem` |
 | `HistoryDisplaySupport.swift`, `HistoryView.swift`, `HistoryWindow.swift` | Show, copy, search and export the translation, with the English beneath |
 | `SmartCleanup/SmartCleanupCoordinator.swift` | Skip translated items |
 | `TranscriptionFeedback.swift`, `Toast/` | Translation failure messages |
-| `ShortcutRecorder.swift` | Accept either shortcut rather than only the dictation trigger |
+| `ShortcutRecorder.swift` | Record any of the three shortcuts rather than only the dictation trigger |
 | `SettingsWindow/` | New Translation page and sidebar entry |
 | `FloatingHUD.swift` and popover status views | Translation states |
 
 ## 5. Details that are easy to get wrong
 
 **Shortcut overlap.** Modifiers match as a *subset* today: a plain Middle Mouse trigger also
-fires on ⇧ Middle Mouse. With two triggers, `InputMonitor` must choose the match with the most
+fires on ⇧ Middle Mouse. With several shortcuts, `InputMonitor` must choose the match with the most
 required modifiers.
 
 **Releasing the trigger.** In Hold to Talk, letting go of ⇧ before the button means the release
@@ -152,6 +203,20 @@ translation, so it covers the longer wait. `stopSystem()` cancels the task.
 **Undo and tuning.** Undo must target the inserted Spanish. Tail-delay tuning and
 `originalTranscript` keep using the English.
 
+**Reading the selection.** Ask Accessibility for `kAXSelectedText` first. Many chat windows and
+web pages do not expose it, so the *shortcut* path falls back to a simulated ⌘C: save the
+clipboard, copy, wait up to 0.3 seconds for it to change, read, restore. If it never changes,
+say "Nothing is highlighted". Never do either in a password field. A clipboard-history app may
+still record the copied text; the settings page should say so.
+
+**Translate on highlight.** Use a listen-only monitor for mouse release, active only while the
+switch is on; do not add left clicks to the event tap that can block input. Use Accessibility
+only, **never simulated ⌘C**, which would disturb the clipboard on every highlight. Apps that
+hide their selection therefore still need the shortcut. Detect Spanish on device with
+`NLLanguageRecognizer`, and ignore single words, where detection is unreliable.
+
+**Long selections.** Cap at about 5,000 characters and say when text was cut.
+
 ## 6. Failure behavior
 
 Untranslated English is never pasted from the translation trigger: it could land in a message
@@ -163,16 +228,23 @@ to someone expecting Spanish. The clipboard is also left alone.
 | macOS older than 26 | Page explains the requirement; shortcut cannot be enabled |
 | Error, empty result or timeout | English saved to history; "Translation failed. Nothing was pasted." |
 | Focus moved or secure field | Same handling as dictation, using the Spanish text |
+| Selection cannot be read or translated | The panel says why; the source app is untouched |
 
 Check readiness when the app starts, when the page opens and after a download. If the cached
 state is not ready, refuse at trigger press, before the user speaks.
 
 ## 7. Implementation phases
 
-Each phase should build and pass tests on its own.
+Each phase should build and pass tests on its own. Phase 4 depends only on Phase 1 and the
+shortcut matching in Phase 3, so it can ship before the speaking half if replies matter more.
 
 - [ ] **Phase 0: spike on the Mac.** In a throwaway build of the *signed app*, confirm:
   - the direct session translates while DexDictate is in the background;
+  - translation still works with Wi-Fi off once the language files are installed;
+  - highlighted text can be read in the apps used for these conversations, and whether each
+    needs the ⌘C fallback;
+  - about 20 real sentences each way, Apple against OPUS-MT, scored with chrF and read by a
+    Spanish speaker;
   - the Spanish download prompt works from the Settings window;
   - time to translate a short sentence, first call and later calls;
   - `otool -L` shows Translation weak-linked, so macOS 14 still launches;
@@ -184,8 +256,10 @@ Each phase should build and pass tests on its own.
 - [ ] **Phase 2: engine.** Per-utterance mode, the prepare/translate/commit split, failure
   handling, history field. Dictation-mode behavior must not change.
 - [ ] **Phase 3: trigger.** Two-shortcut matching, release tracking, conflict checks.
-- [ ] **Phase 4: interface.** Settings page, HUD and popover states, history display.
-- [ ] **Phase 5: release work.** README, help, bible ledger, feature matrix, manual checks.
+- [ ] **Phase 4: highlight to translate.** Selection reader, panel, shortcut, then the
+  "Translate on highlight" switch.
+- [ ] **Phase 5: interface.** Settings page, HUD and popover states, history display.
+- [ ] **Phase 6: release work.** README, help, bible ledger, feature matrix, manual checks.
 
 ## 8. Tests
 
@@ -200,6 +274,10 @@ Automated, using a fake `TextTranslating`:
 - Paragraph breaks survive.
 - ⇧ + trigger selects translation; the plain trigger selects dictation; releasing ⇧ first
   still ends the recording; identical shortcuts are rejected.
+- Selection: Accessibility is tried first; the clipboard is restored after ⌘C; an unchanged
+  clipboard reports nothing highlighted; password fields are never read.
+- Translate on highlight never sends ⌘C and ignores non-Spanish text.
+- A new selection request replaces an unfinished one.
 - History saved by older versions still loads.
 - Restore Defaults clears translation settings.
 
@@ -209,11 +287,10 @@ representative sentences, including questions, names, numbers and informal phras
 
 ## 9. Not in v1
 
-Speaking Spanish to get English, automatic language detection, translating selected text,
-choosing formal or informal address or a regional variety, languages other than Spanish, and
+Speaking Spanish to get English, replacing highlighted text with its translation, choosing formal or informal address or a regional variety, languages other than Spanish, and
 macOS 15 support.
 
-Adding a target language later should need only a `TranslationTarget` case, a language picker
+Adding a language later should need only new `TranslationPair` values, a language picker
 and testing. Speaking another language is a larger project: `WhisperService` fixes the language
 to English, and the bundled model only understands English.
 
@@ -222,12 +299,16 @@ to English, and the bundled model only understands English.
 1. **Shortcut:** is ⇧ + the current trigger a comfortable suggestion?
 2. **Failure:** is "paste nothing" right, or should it offer a one-click "Paste English"?
 
-Neither blocks Phases 0 or 1.
+3. **Highlighting:** should "Translate on highlight" stay off by default?
+
+None blocks Phases 0 or 1.
 
 ## References
 
 - [TranslationSession](https://developer.apple.com/documentation/translation/translationsession)
 - [init(installedSource:target:)](https://developer.apple.com/documentation/translation/translationsession/init(installedsource:target:))
 - [LanguageAvailability](https://developer.apple.com/documentation/translation/languageavailability)
+- [Dexterpreter](https://github.com/westkitty/spanish_translator)
+- [Xenova/opus-mt-en-es](https://huggingface.co/Xenova/opus-mt-en-es)
 - [Developer forum: "Offline models not available" despite `.installed`](https://developer.apple.com/forums/thread/813109).
   Only the title was seen, as the page would not load. Read it during Phase 0.
