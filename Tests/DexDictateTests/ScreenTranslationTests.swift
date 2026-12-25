@@ -15,11 +15,13 @@ final class ScreenTextTests: XCTestCase {
             line("Javier", y: 70, width: 36, height: 12),
             line("Hola", y: 86, width: 30),
             line("That sounds great, see you later!", y: 110, width: 210, height: 19),
-            line("Luis", y: 140, width: 24, height: 12)
+            line("Luis", y: 136, width: 24, height: 12),
+            line("nos vemos mañana en el centro", y: 160, width: 200),
+            line("Marcos", y: 178, width: 40, height: 12)
         ])
         XCTAssertEqual(messages.map(\.text), [
             "Carlos", "Estuve trabajando todo el día y ahora estoy en casa.", "Javier", "Hola",
-            "That sounds great, see you later!", "Luis"
+            "That sounds great, see you later!", "Luis", "nos vemos mañana en el centro", "Marcos"
         ])
         XCTAssertEqual(messages[1].box, CGRect(x: 20, y: 16, width: 300, height: 31))
     }

@@ -17,19 +17,22 @@ public struct ScreenText: Equatable, Sendable {
     }
 
     /// Joins the lines of a wrapped message so it is translated as a whole. A line only continues
-    /// the one above if it starts at the same edge, is one line further down, and the line above was
-    /// long enough to have wrapped. That keeps a sender's name apart from a short message.
+    /// the one above if it starts at the same edge, is one line further down, and the line above
+    /// fills most of its column without ending a sentence. That keeps the next sender's name,
+    /// which can sit just as close, out of the message.
     static func messages(from lines: [ScreenText]) -> [ScreenText] {
         var messages: [(message: ScreenText, lastLine: CGRect)] = []
         for line in lines.sorted(by: { $0.box.minY < $1.box.minY }) {
+            let column = lines.filter { abs($0.box.minX - line.box.minX) < line.lineHeight * 0.5 }
+            let widest = column.map(\.box.width).max() ?? 0
             let above = messages.lastIndex { candidate in
                 // A line such as "casa." has a much lower box than one with tall letters.
                 let last = candidate.lastLine, height = candidate.message.lineHeight
                 return abs(last.minX - line.box.minX) < height * 0.5
                     && (height * 0.4...height * 1.3).contains(line.lineHeight)
                     && (height * 0.6...height * 1.15).contains(line.box.maxY - last.maxY)
-                    && last.width > height * 10
-                    && last.maxX > line.box.maxX - height * 2
+                    && last.width > max(height * 10, widest * 0.8)
+                    && !".!?…".contains(candidate.message.text.last ?? " ")
             }
             if let above {
                 messages[above].message.text += " " + line.text
