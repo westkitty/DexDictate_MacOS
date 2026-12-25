@@ -30,7 +30,7 @@ downloading language files, once, after the user asks for it.
 | Option | Verdict |
 |---|---|
 | **Apple Translation** | **Chosen.** Handles both directions with no bundled model or new package. Apple states translations are processed on the user's device. It may collect usage metrics (app ID and language pair), not the text. |
-| **Ollama on this Mac, as used by Dex Vox** | **First fallback.** Already proven code for both directions, but needs Ollama running with a model loaded, and is likely slower. |
+| **Ollama on this Mac, as used by Dex Vox** | **First fallback.** Existing code covers both directions, but needs Ollama running with a model loaded, and is likely slower. |
 | **OPUS-MT, as used by Dexterpreter** | **Second fallback.** Fully self-contained, but needs a model per direction and an inference runtime added to this app. |
 | Whisper's `translate` task | Only translates *into* English, and the bundled `tiny.en` is English-only. |
 | A server on another machine, including a remote Smart Cleanup address | Ruled out: text would leave the Mac. |
@@ -51,7 +51,6 @@ English ↔ Spanish with a local Ollama model, in `cast_desk/text_translation.py
 Dex Vox's documented installation runs its models on a separate Mac over SSH. That would not
 meet the requirement above, so a fallback must call Ollama on this Mac directly.
 
-
 [`westkitty/spanish_translator`](https://github.com/westkitty/spanish_translator)
 (Dexterpreter) is an offline Android app: React and TypeScript, with models running through
 Transformers.js. It turns Spanish **audio** into Spanish text and then English.
@@ -66,8 +65,8 @@ Transformers.js. It turns Spanish **audio** into Spanish text and then English.
 
 A fallback would replace Apple Translation if the direct API fails in the background, Apple's
 quality is clearly worse, or no Apple component is acceptable. The OPUS-MT weights appear to be
-CC BY 4.0, so shipping them would need
-attribution; confirm the license first.
+CC BY 4.0, so shipping them would need attribution; confirm
+the license first.
 
 Availability, from Apple's documentation:
 
