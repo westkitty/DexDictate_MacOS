@@ -5,6 +5,8 @@ import XCTest
 @MainActor
 final class FakeTranslator: TextTranslating {
     var isReady = TranslationReadiness.ready
+    /// Answers given before `isReady`, one per check.
+    var earlierAnswers: [TranslationReadiness] = []
     var respond: ([String]) async throws -> [String] = { $0.map { "es:\($0)" } }
     private(set) var requests: [[String]] = []
     private(set) var abandonedPairs: [TranslationPair] = []
@@ -12,7 +14,9 @@ final class FakeTranslator: TextTranslating {
     private(set) var pairs: [TranslationPair] = []
 
     func supportedLanguages() async -> [String] { ["en", "en-GB", "es", "fr"] }
-    func readiness(for pair: TranslationPair) async -> TranslationReadiness { isReady }
+    func readiness(for pair: TranslationPair) async -> TranslationReadiness {
+        earlierAnswers.isEmpty ? isReady : earlierAnswers.removeFirst()
+    }
     func warmUp(_ pair: TranslationPair) {}
     func abandon(_ pair: TranslationPair) { abandonedPairs.append(pair) }
     func translate(_ lines: [String], using pair: TranslationPair) async throws -> [String] {
@@ -62,6 +66,17 @@ final class TranslationServiceTests: XCTestCase {
         await service.refreshReadiness()
 
         XCTAssertEqual(service.blockingFailure(for: .englishToSpanish), .needsDownload(.englishToSpanish))
+    }
+
+    func testABriefNotDownloadedAnswerIsNotBelieved() async {
+        let translator = FakeTranslator()
+        translator.earlierAnswers = [.ready, .needsDownload, .needsDownload]
+        let service = TranslationService(translator: translator, recheckDelay: .milliseconds(1))
+
+        await service.refreshReadiness()
+
+        XCTAssertEqual(service.readiness(of: "es"), .ready)
+        XCTAssertNil(service.blockingFailure(for: .spanishToEnglish))
     }
 
     private func assertFailure(_ expected: TranslationFailure, from service: TranslationService) async {
@@ -290,6 +305,24 @@ final class HighlightToEnglishTests: XCTestCase {
         await first.value
 
         XCTAssertEqual(Set(shown), ["en:primero", "en:segundo"])
+    }
+
+    func testAnOutdatedNotDownloadedAnswerDoesNotRefuseAHighlight() async {
+        let translator = FakeTranslator()
+        translator.isReady = .needsDownload
+        let service = TranslationService(translator: translator, recheckDelay: .milliseconds(1))
+        await service.refreshReadiness()
+        XCTAssertNotNil(service.blockingFailure(for: .spanishToEnglish))
+        translator.isReady = .ready
+        var shown: [String] = []
+        service.presenter = { if case .selection(let text, _, _) = $0 { shown.append(text) } }
+        let controller = SelectionTranslationController(service: service, reader: SelectedTextReader(
+            isSensitive: { false }, accessibilitySelection: { "Hola" }, copySelection: { nil }
+        ))
+
+        await controller.translateSelection()
+
+        XCTAssertEqual(shown, ["es:Hola"])
     }
 
     func testLongSelectionsAreShortenedAndSaySo() async {

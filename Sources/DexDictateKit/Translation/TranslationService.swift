@@ -16,6 +16,7 @@ public final class TranslationService: ObservableObject {
 
     private let translator: TextTranslating
     private let timeLimit: Duration
+    private let recheckDelay: Duration
 
     public convenience init() {
         if #available(macOS 26, *) {
@@ -25,17 +26,33 @@ public final class TranslationService: ObservableObject {
         }
     }
 
-    init(translator: TextTranslating, timeLimit: Duration = .seconds(8)) {
+    init(
+        translator: TextTranslating,
+        timeLimit: Duration = .seconds(8),
+        recheckDelay: Duration = .milliseconds(500)
+    ) {
         self.translator = translator
         self.timeLimit = timeLimit
+        self.recheckDelay = recheckDelay
     }
 
+    /// macOS briefly reports a downloaded language as missing while its translation service
+    /// starts up, so "needs download" only counts once it has been repeated.
     public func refreshReadiness() async {
-        for language in TranslationPreferences.languages {
-            for pair in [TranslationPair.speaking(into: language), .reading(language)] {
-                readiness[pair] = await translator.readiness(for: pair)
-            }
+        var unsettled = TranslationPreferences.languages.flatMap {
+            [TranslationPair.speaking(into: $0), .reading($0)]
         }
+        for attempt in 0...3 {
+            if attempt > 0 { try? await Task.sleep(for: recheckDelay) }
+            var missing: [TranslationPair] = []
+            for pair in unsettled {
+                let answer = await translator.readiness(for: pair)
+                if answer == .needsDownload { missing.append(pair) } else { readiness[pair] = answer }
+            }
+            unsettled = missing
+            if unsettled.isEmpty { return }
+        }
+        for pair in unsettled { readiness[pair] = .needsDownload }
     }
 
     public func loadSupportedLanguages() async {

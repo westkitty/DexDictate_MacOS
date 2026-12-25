@@ -43,9 +43,10 @@ public final class SelectionTranslationController {
                 selection, among: TranslationPreferences.languages, favouring: favourite
             )
             let pair = TranslationPair.reading(language)
+            // The last check may be out of date, so ask again before refusing.
+            if service.blockingFailure(for: pair) != nil { await service.refreshReadiness() }
             if let failure = service.blockingFailure(for: pair) {
                 service.presenter?(.message(failure.localizedDescription))
-                await service.refreshReadiness()
                 return
             }
             service.presenter?(.working)
