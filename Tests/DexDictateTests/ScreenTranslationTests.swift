@@ -117,7 +117,7 @@ final class ScreenTranslatorTests: XCTestCase {
         let found = [hello, line("See you later, my friend!", x: 2, y: 22, width: 60)]
         let sut = ScreenTranslator(
             service: TranslationService(translator: translator), rest: .zero,
-            reader: { _, _, _ in found }, backup: { _, _, _ in [] }
+            reader: { _, _, _ in found }, backup: { _, _, _ in found }
         )
         try look(sut)
         try look(sut)
