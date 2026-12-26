@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import NaturalLanguage
 import Vision
@@ -7,16 +7,32 @@ import Vision
 public struct ScreenText: Equatable, Sendable {
     public var text: String
     public var box: CGRect
-    /// Height of one line, for choosing a matching font size.
+    /// Height of one line as drawn, which is less for "casa" than for "Había".
     public var lineHeight: CGFloat
+    public var fontSize: CGFloat
 
     /// Whether it takes up more than one line.
     public var isWrapped: Bool { box.height > lineHeight * 1.8 }
 
-    public init(text: String, box: CGRect, lineHeight: CGFloat) {
+    public init(text: String, box: CGRect, lineHeight: CGFloat, fontSize: CGFloat? = nil) {
         self.text = text
         self.box = box
         self.lineHeight = lineHeight
+        self.fontSize = fontSize ?? lineHeight
+    }
+
+    /// How wide the text would be in the system font.
+    public static func width(of text: String, fontSize: CGFloat) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
+        return (text as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    /// The width says more about the size of the letters than the height does, since that depends on
+    /// which letters there are.
+    static func fontSize(of text: String, in box: CGRect) -> CGFloat {
+        // Measured at a usual size, since the system font spaces tiny letters further apart.
+        let size = 14 * box.width / max(width(of: text, fontSize: 14), 1)
+        return min(max(size, box.height * 0.7), box.height * 1.6)
     }
 
     /// Joins the lines of a wrapped message so it is translated as a whole. A line only continues
@@ -25,40 +41,77 @@ public struct ScreenText: Equatable, Sendable {
     /// which can sit just as close, out of the message. Web pages leave more room between lines, so
     /// a line that starts in lower case may be further down.
     static func messages(from lines: [ScreenText]) -> [ScreenText] {
-        var messages: [(message: ScreenText, lastLine: CGRect)] = []
+        var messages: [(message: ScreenText, lastLine: ScreenText)] = []
         for line in lines.sorted(by: { $0.box.minY < $1.box.minY }) {
             let column = lines.filter { abs($0.box.minX - line.box.minX) < line.lineHeight * 0.5 }
             let widest = column.map(\.box.width).max() ?? 0
-            let spacing = line.text.first(where: \.isLetter)?.isLowercase == true ? 2 : 1.25
-            let above = messages.lastIndex { candidate in
-                // A line such as "casa." has a much lower box than one with tall letters.
-                let last = candidate.lastLine, height = candidate.message.lineHeight
-                return abs(last.minX - line.box.minX) < height * 0.5
-                    && (height * 0.4...height * 1.3).contains(line.lineHeight)
-                    && (height * 0.6...height * spacing).contains(line.box.maxY - last.maxY)
-                    && last.width > max(height * 10, widest * 0.8)
-                    && !".!?…".contains(candidate.message.text.last ?? " ")
-            }
+            let above = messages.lastIndex { continues($0.message, after: $0.lastLine, with: line, widest: widest) }
             if let above {
                 messages[above].message.text += " " + line.text
                 messages[above].message.box = messages[above].message.box.union(line.box)
-                messages[above].lastLine = line.box
+                messages[above].lastLine = line
             } else {
-                messages.append((line, line.box))
+                messages.append((line, line))
             }
         }
         return messages.map(\.message)
     }
 
+    private static func continues(
+        _ message: ScreenText, after last: ScreenText, with line: ScreenText, widest: CGFloat
+    ) -> Bool {
+        let height = message.lineHeight
+        let isLowercase = line.text.first(where: \.isLetter)?.isLowercase == true
+        // A line such as "casa." has a much lower box than one with tall letters.
+        guard abs(last.box.minX - line.box.minX) < height * 0.5,
+              (height * 0.4...height * 1.4).contains(line.lineHeight),
+              (height * 0.6...height * (isLowercase ? 2 : 1.25)).contains(line.box.maxY - last.box.maxY),
+              !".!?…".contains(message.text.last ?? " ") else { return false }
+        if last.box.width > max(height * 10, widest * 0.8) { return true }
+        // A short line, as in a menu, was wrapped if the next word didn't fit after it.
+        let word = line.text.prefix { !$0.isWhitespace } + " "
+        let wordWidth = line.box.width * CGFloat(word.count) / CGFloat(max(line.text.count, 1))
+        return isLowercase && last.box.width > last.fontSize * 5 && last.box.width + wordWidth > widest
+            && (0.85...1.18).contains(line.fontSize / last.fontSize)
+    }
+
     /// Which added language `text` is in, or `nil` if it looks English or isn't really text.
     static func foreignLanguage(of text: String, among languages: [String]) -> String? {
-        guard text.filter(\.isLetter).count >= 3, !text.contains("://") else { return nil }
+        guard text.filter(\.isLetter).count >= 3, !text.contains("://"), !isAddress(text) else { return nil }
         let recognizer = NLLanguageRecognizer()
         recognizer.languageConstraints = [.english] + languages.map(TranslationLanguages.recognizerLanguage)
         recognizer.processString(text)
         guard let best = recognizer.languageHypotheses(withMaximum: 1).first,
               best.key != .english, best.value >= 0.6 else { return nil }
         return languages.first { TranslationLanguages.recognizerLanguage($0) == best.key }
+    }
+}
+
+extension ScreenText {
+    /// Such as "es.wikipedia.org/wiki/Café".
+    static func isAddress(_ text: String) -> Bool {
+        text.range(of: #"^\S*\p{L}\.\p{L}\S*$"#, options: .regularExpression) != nil
+    }
+
+    /// Two readings of the same picture. For a line they disagree on, the one with fewer mistakes
+    /// wins; a line only one of them found is kept.
+    static func best(of first: [ScreenText], _ second: [ScreenText], mistakes: (String) -> Int) -> [ScreenText] {
+        var lines = first
+        for line in second {
+            let same = first.indices.filter { first[$0].box.intersects(line.box) }
+            if same.isEmpty {
+                lines.append(line)
+            } else if same.count == 1, first[same[0]].text != line.text, first[same[0]].isSameLine(as: line),
+                      mistakes(line.text) < mistakes(first[same[0]].text) {
+                lines[same[0]] = line
+            }
+        }
+        return lines
+    }
+
+    private func isSameLine(as other: ScreenText) -> Bool {
+        let shared = box.intersection(other.box), all = box.union(other.box)
+        return shared.width * shared.height > all.width * all.height * 0.6
     }
 }
 
@@ -69,13 +122,46 @@ public enum ScreenTextReader {
         var errorDescription: String? { "Apple's text reader didn't start. Quit and reopen DexDictate, then try again." }
     }
 
-    private static let maximumPixelWidth: CGFloat = 3840
+    private static let maximumPixelWidth: CGFloat = 5200
 
     /// `size` is the window's size in points; the picture may have more pixels than that.
     /// `isBackup` uses Apple's faster reader. It makes more mistakes and knows fewer languages, but
     /// works while the accurate one is stuck.
     static func messages(
         in image: CGImage, size: CGSize, languages: [String], isBackup: Bool = false
+    ) async throws -> [ScreenText] {
+        let first = try await lines(in: image, size: size, languages: languages, isBackup: isBackup, scale: isBackup ? 3 : 2)
+        guard isBackup else { return ScreenText.messages(from: first) }
+        // The simple reader makes different mistakes at another size.
+        let second = try await lines(in: image, size: size, languages: languages, isBackup: true, scale: 4)
+        return ScreenText.messages(from: await best(of: first, second, languages: languages))
+    }
+
+    /// NSSpellChecker belongs to the main thread. It is only asked about lines that differ.
+    @MainActor
+    private static func best(of first: [ScreenText], _ second: [ScreenText], languages: [String]) -> [ScreenText] {
+        let checker = NSSpellChecker.shared
+        return ScreenText.best(of: first, second) { text in
+            let language = ScreenText.foreignLanguage(of: text, among: languages) ?? "en"
+            let code = Locale.Language(identifier: language).languageCode?.identifier ?? language
+            var mistakes = text.filter { "()[]{}|\u{FFFC}\u{FFFD}".contains($0) }.count
+            var start = 0
+            let length = (text as NSString).length
+            guard let dictionary = checker.availableLanguages.first(where: { $0.hasPrefix(code) }) else { return mistakes }
+            while start < length {
+                let word = checker.checkSpelling(
+                    of: text, startingAt: start, language: dictionary, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil
+                )
+                if word.length == 0 { break }
+                mistakes += word.length
+                start = NSMaxRange(word)
+            }
+            return mistakes
+        }
+    }
+
+    private static func lines(
+        in image: CGImage, size: CGSize, languages: [String], isBackup: Bool, scale: CGFloat
     ) async throws -> [ScreenText] {
         try await Task.detached(priority: .utility) {
             let request = VNRecognizeTextRequest()
@@ -86,19 +172,41 @@ public enum ScreenTextReader {
             if isBackup, recognitionLanguages(for: languages, supported: supported).count < 2 { throw NotReady() }
             request.recognitionLanguages = recognitionLanguages(for: languages, supported: supported)
             // Small text is misread less when enlarged, the simple reader's most of all.
-            let picture = enlarged(image, toWidth: min(size.width * (isBackup ? 3 : 2), maximumPixelWidth))
+            let picture = enlarged(image, toWidth: min(size.width * scale, maximumPixelWidth))
             try VNImageRequestHandler(cgImage: picture).perform([request])
-            let lines = (request.results ?? []).compactMap { observation -> ScreenText? in
+            return (request.results ?? []).compactMap { observation in
                 guard let best = observation.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
-                let box = observation.boundingBox
-                let frame = CGRect(
-                    x: box.minX * size.width, y: (1 - box.maxY) * size.height,
-                    width: box.width * size.width, height: box.height * size.height
-                )
-                return ScreenText(text: best.string, box: frame, lineHeight: frame.height)
+                return line(best, box: observation.boundingBox, size: size)
             }
-            return ScreenText.messages(from: lines)
         }.value
+    }
+
+    /// Leaves out a menu arrow, a bullet, or a round button that was read as the letter O.
+    private static func line(_ read: VNRecognizedText, box: CGRect, size: CGSize) -> ScreenText {
+        func points(_ box: CGRect) -> CGRect {
+            CGRect(
+                x: box.minX * size.width, y: (1 - box.maxY) * size.height,
+                width: box.width * size.width, height: box.height * size.height
+            )
+        }
+        func part(_ range: Range<String.Index>) -> CGRect? {
+            ((try? read.boundingBox(for: range)) ?? nil).map { points($0.boundingBox) }
+        }
+        let text = read.string
+        let whole = points(box)
+        let full = ScreenText(
+            text: text, box: whole, lineHeight: whole.height, fontSize: ScreenText.fontSize(of: text, in: whole)
+        )
+        guard let symbol = text.first, let start = text.dropFirst().firstIndex(where: { !$0.isWhitespace }),
+              let rest = part(start..<text.endIndex), rest.width > 0, rest.height > 0 else { return full }
+        let trimmed = String(text[start...])
+        let fontSize = ScreenText.fontSize(of: trimmed, in: rest)
+        let isSeparate = text.dropFirst().first?.isWhitespace == true
+        // A real O is about three quarters as tall as the font size.
+        let isButton = isSeparate && "Oo0Q©®@".contains(symbol)
+            && (part(text.startIndex..<text.index(after: text.startIndex))?.height ?? 0) > fontSize
+        guard isButton || "•·".contains(symbol) || (isSeparate && ">›»".contains(symbol)) else { return full }
+        return ScreenText(text: trimmed, box: rest, lineHeight: rest.height, fontSize: fontSize)
     }
 
     /// `image` itself if it is already that wide.

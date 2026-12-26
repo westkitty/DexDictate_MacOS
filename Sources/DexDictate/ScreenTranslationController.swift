@@ -228,7 +228,7 @@ struct ScreenLabelsView: View {
             ForEach(labels) { label in
                 let box = Self.frame(for: label, among: labels, in: size)
                 Text(label.english)
-                    .font(.system(size: max(9, label.source.lineHeight), weight: .medium))
+                    .font(.system(size: max(9, label.source.fontSize), weight: .medium))
                     .minimumScaleFactor(0.5)
                     .foregroundStyle(Color(red: 0.78, green: 0, blue: 0.08))
                     .padding(.horizontal, 3)
@@ -241,7 +241,7 @@ struct ScreenLabelsView: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
-    /// English is often a little longer than the original, so a single line may grow to the right,
+    /// Covers the original. English is often a little longer, so a single line may grow to the right,
     /// up to the next label. A paragraph has room to wrap, so it stays inside its own column.
     static func frame(
         for label: ScreenTranslator.Label, among labels: [ScreenTranslator.Label], in size: CGSize
@@ -252,7 +252,11 @@ struct ScreenLabelsView: View {
         let next = labels.map(\.source.box)
             .filter { $0.minX >= source.box.maxX && $0.minY < box.maxY && $0.maxY > box.minY }
             .map { $0.minX - 3 }.min() ?? size.width
-        let width = min(box.width * 1.25, min(next, size.width) - box.minX)
-        return CGRect(x: box.minX, y: box.minY, width: max(width, source.box.width), height: box.height)
+        let room = min(box.width * 1.25, min(next, size.width) - box.minX)
+        let needed = ScreenText.width(of: label.english, fontSize: source.fontSize) + 8
+        let height = max(box.height, source.fontSize * 1.2)
+        return CGRect(
+            x: box.minX, y: box.midY - height / 2, width: max(min(needed, room), box.width), height: height
+        )
     }
 }

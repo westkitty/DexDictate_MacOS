@@ -2,8 +2,11 @@ import CoreGraphics
 import XCTest
 @testable import DexDictateKit
 
-private func line(_ text: String, x: CGFloat = 20, y: CGFloat, width: CGFloat, height: CGFloat = 16) -> ScreenText {
-    ScreenText(text: text, box: CGRect(x: x, y: y, width: width, height: height), lineHeight: height)
+private func line(
+    _ text: String, x: CGFloat = 20, y: CGFloat, width: CGFloat, height: CGFloat = 16, fontSize: CGFloat? = nil
+) -> ScreenText {
+    let box = CGRect(x: x, y: y, width: width, height: height)
+    return ScreenText(text: text, box: box, lineHeight: height, fontSize: fontSize)
 }
 
 final class ScreenTextTests: XCTestCase {
@@ -52,6 +55,32 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(messages.map(\.isWrapped), [true, false, false])
     }
 
+    /// Sizes measured from a menu and a chat.
+    func testAWrappedMenuItemIsJoinedButAShortMessageIsNot() {
+        let menu = ScreenText.messages(from: [
+            line("Conservación y", x: 60, y: 291, width: 90, height: 14, fontSize: 13),
+            line("almacenaje del café", x: 60, y: 307, width: 124, height: 11, fontSize: 13),
+            line("fabricado", x: 60, y: 323, width: 58, height: 11, fontSize: 13),
+            line("Propiedades gustativas", x: 60, y: 351, width: 144, height: 13, fontSize: 13)
+        ])
+        XCTAssertEqual(menu.map(\.text), ["Conservación y almacenaje del café fabricado", "Propiedades gustativas"])
+        let chat = ScreenText.messages(from: [
+            line("Javier Rodríguez", y: 332, width: 87, height: 10),
+            line("hola", y: 347, width: 25, height: 10),
+            line("me gusta mucho tu camisa azul", y: 372, width: 202, height: 14)
+        ])
+        XCTAssertEqual(chat.map(\.text), ["Javier Rodríguez", "hola", "me gusta mucho tu camisa azul"])
+    }
+
+    func testTheBetterOfTwoReadingsIsKept() {
+        let first = [line("Pequ8ño", y: 0, width: 50), line("Grande", y: 30, width: 50)]
+        let second = [
+            line("Pequeño", y: 1, width: 50), line("Gr8nde", y: 30, width: 50), line("Claro", y: 60, width: 40)
+        ]
+        let best = ScreenText.best(of: first, second) { $0.filter(\.isNumber).count }
+        XCTAssertEqual(best.map(\.text), ["Pequeño", "Grande", "Claro"])
+    }
+
     func testSmallPicturesAreEnlargedForReading() throws {
         let context = try XCTUnwrap(CGContext(
             data: nil, width: 100, height: 50, bitsPerComponent: 8, bytesPerRow: 0,
@@ -69,6 +98,8 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertNil(language("That sounds great, see you later!"))
         XCTAssertNil(language("12:45"))
         XCTAssertNil(language("https://ejemplo.com/hola"))
+        XCTAssertNil(language("es.wikipedia.org/wiki/Café"))
+        XCTAssertEqual(language("Hola.muy bien, gracias"), "es")
     }
 
     func testVisionLanguagesIncludeEnglish() {
