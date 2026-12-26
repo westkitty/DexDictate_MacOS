@@ -123,6 +123,13 @@ struct HistoryView: View {
                                         .foregroundStyle(.white.opacity(0.9))
                                         .fixedSize(horizontal: false, vertical: true)
 
+                                    if let original = item.originalText {
+                                        Text(original)
+                                            .font(.caption2)
+                                            .foregroundStyle(.white.opacity(0.5))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+
                                     if item.isAccuracyRetry {
                                         Text("Quality retry")
                                             .font(.caption2.weight(.semibold))

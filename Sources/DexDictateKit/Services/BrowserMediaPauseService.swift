@@ -94,25 +94,29 @@ public final class BrowserMediaPauseService: BrowserMediaControlling {
         """
 
     private let runningAppsProvider: RunningAppsProvider
+    private let isInCall: @Sendable () -> Bool
     private let scriptRunner: ScriptRunner
     private let settingsProvider: @Sendable () -> Bool
 
     public init(
         runningAppsProvider: @escaping RunningAppsProvider = { NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier) },
         scriptRunner: @escaping ScriptRunner = { await BrowserMediaPauseService.defaultScriptRunner($0) },
-        settingsProvider: @escaping @Sendable () -> Bool = { false }
+        settingsProvider: @escaping @Sendable () -> Bool = { false },
+        // If macOS can't say, assume a call rather than interrupt one.
+        isInCall: @escaping @Sendable () -> Bool = { AudioProcessActivity.isActive(bundlePrefix: "us.zoom.") ?? true }
     ) {
         self.runningAppsProvider = runningAppsProvider
         self.scriptRunner = scriptRunner
         self.settingsProvider = settingsProvider
+        self.isInCall = isInCall
     }
 
     // MARK: - BrowserMediaControlling
 
     public func pauseIfNeeded() async -> BrowserMediaPauseSession? {
         guard settingsProvider() else { return nil }
-        guard !isProtectedAppRunning() else {
-            Safety.log("BrowserMediaPauseService: skipping pause — protected app is running", category: .audio)
+        guard !isProtectedAppInCall() else {
+            Safety.log("BrowserMediaPauseService: skipping pause — Zoom is using audio", category: .audio)
             return nil
         }
         let leaseID = UUID()
@@ -120,7 +124,7 @@ public final class BrowserMediaPauseService: BrowserMediaControlling {
         let deadlineMillis = Int64(deadline.timeIntervalSince1970 * 1000)
         var entries: [BrowserMediaPauseSession.BrowserEntry] = []
         for browser in Self.supportedBrowsers {
-            guard !Task.isCancelled, Date() < deadline, !isProtectedAppRunning() else { break }
+            guard !Task.isCancelled, Date() < deadline, !isProtectedAppInCall() else { break }
             guard isBrowserRunning(bundleID: browser.bundleID) else { continue }
             let js = Self.pauseScript
                 .replacingOccurrences(of: "__DEX_LEASE__", with: leaseID.uuidString)
@@ -151,8 +155,9 @@ public final class BrowserMediaPauseService: BrowserMediaControlling {
 
     // MARK: - Helpers
 
-    private func isProtectedAppRunning() -> Bool {
-        runningAppsProvider().contains { Self.protectedBundleIdentifiers.contains($0) }
+    /// Zoom being open isn't enough: it has to be using the microphone or playing sound.
+    private func isProtectedAppInCall() -> Bool {
+        runningAppsProvider().contains { Self.protectedBundleIdentifiers.contains($0) } && isInCall()
     }
 
     private func isBrowserRunning(bundleID: String) -> Bool {

@@ -709,6 +709,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let historyController = HistoryWindowController()
     let helpController = HelpWindowController()
     let livePreviewController = LivePreviewController()
+    let translationPanelController = TranslationPanelController()
 
     /// Set synchronously the moment `startEngineAtLaunch()` is called — before any of its
     /// `await`s run. `DexDictateApp`'s popover `.onAppear` fallback checks this (not just
@@ -749,6 +750,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenHelp: { [weak self] in MainActorAction.run { self?.helpController.show() } }
         )
         livePreviewController.start(engine: engine)
+        translationPanelController.start()
     }
 
     /// Starts the engine before the user first opens the menu bar popover.

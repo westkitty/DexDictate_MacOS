@@ -105,7 +105,7 @@ public final class LivePreviewController: ObservableObject {
     }
 
     private func handleStateChanged(_ state: EngineState) {
-        guard settings.livePreviewEnabled, !isKilledForSession else {
+        guard settings.livePreviewEnabled, !isKilledForSession, engine?.inlineDeliveryRequested != true else {
             endSession(clearImmediately: true)
             return
         }
@@ -129,7 +129,8 @@ public final class LivePreviewController: ObservableObject {
     }
 
     private func handleResolutionChanged(_ resolution: TranscriptionProviderRegistry.Resolution?) {
-        guard settings.livePreviewEnabled, !isKilledForSession, engine?.state == .listening else { return }
+        guard settings.livePreviewEnabled, !isKilledForSession, engine?.state == .listening,
+              engine?.inlineDeliveryRequested != true else { return }
         updateUnavailableReason(from: resolution)
     }
 

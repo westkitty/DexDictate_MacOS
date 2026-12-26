@@ -29,6 +29,7 @@ final class InputMonitor {
     private let undoEligibilitySnapshot: DictationUndoEligibilitySnapshot
     /// Keeps a held or hammered ⌃⌥⌘Z from queueing one "nothing to undo" notice per event.
     private let undoUnavailableRateLimiter = UndoUnavailableNoticeRateLimiter()
+    private var translationShortcuts = TranslationShortcutTracker()
 
     /// True after a successful `CGEvent.tapCreate`. Readable from the main actor
     /// immediately after `start()` returns to determine whether to set engine state
@@ -87,6 +88,11 @@ final class InputMonitor {
                     return Unmanaged.passUnretained(event)
                 }
 
+                // The user is recording a new shortcut: let the recorder see everything.
+                if ShortcutCaptureGate.isRecordingShortcut {
+                    return Unmanaged.passUnretained(event)
+                }
+
                 let undoDisposition = UndoShortcutEventPolicy.handle(
                     input: UndoShortcutEventInput(
                         type: type,
@@ -112,6 +118,7 @@ final class InputMonitor {
                 }
 
                 let shortcut = AppSettings.shared.userShortcut
+                if monitor.handledTranslationShortcut(type: type, event: event, trigger: shortcut) { return nil }
                 var match = false
                 var isDown = false
 
@@ -153,17 +160,22 @@ final class InputMonitor {
                 if match {
                     let mode = AppSettings.shared.triggerMode
                     let triggerIsDown = isDown
+                    let outputMode = TranslationShortcutPolicy.outputMode(
+                        trigger: shortcut,
+                        heldModifiers: event.flags.rawValue,
+                        isEnabled: TranslationPreferences.isSpeakEnabled && TranslationPreferences.speakShortcut == nil
+                    )
                     Safety.log("Trigger matched — mode=\(mode) isDown=\(isDown)", category: .input)
 
                     if mode == .holdToTalk {
                         MainActorDispatch.async {
-                            monitor.engine?.handleTrigger(down: triggerIsDown)
+                            monitor.engine?.handleTrigger(down: triggerIsDown, mode: outputMode)
                         }
                         return nil // Consume event
                     } else if mode == .toggle {
                         if triggerIsDown {
                             MainActorDispatch.async {
-                                monitor.engine?.toggleListening()
+                                monitor.engine?.toggleListening(mode: outputMode)
                             }
                         }
                         return nil // Consume event
@@ -209,6 +221,39 @@ final class InputMonitor {
         MainActorDispatch.async { [weak self] in
             self?.engine?.reportUndoUnavailableForShortcut()
         }
+    }
+
+    /// Handles the user's own translation shortcuts. Returns `true` when the event was used.
+    private func handledTranslationShortcut(
+        type: CGEventType,
+        event: CGEvent,
+        trigger: AppSettings.UserShortcut
+    ) -> Bool {
+        guard let press = ShortcutPress(type: type, event: event) else { return false }
+        let outcome = translationShortcuts.handle(press, shortcuts: .current(trigger: trigger))
+        let isHoldToTalk = AppSettings.shared.triggerMode == .holdToTalk
+
+        switch outcome {
+        case .notMatched:
+            return false
+        case .began(.selection):
+            Task { @MainActor in await SelectionTranslationController.shared.translateSelection() }
+        case .began(.screen):
+            MainActorAction.run { TranslationService.shared.toggleScreen?() }
+        case .began(.speak):
+            MainActorDispatch.async { [weak self] in
+                if isHoldToTalk {
+                    self?.engine?.handleTrigger(down: true, mode: .translate(TranslationPreferences.speakPair))
+                } else {
+                    self?.engine?.toggleListening(mode: .translate(TranslationPreferences.speakPair))
+                }
+            }
+        case .ended(.speak) where isHoldToTalk:
+            MainActorDispatch.async { [weak self] in self?.engine?.handleTrigger(down: false) }
+        case .consumed, .ended:
+            break
+        }
+        return true
     }
 
     /// Disables the event tap and removes its run loop source.

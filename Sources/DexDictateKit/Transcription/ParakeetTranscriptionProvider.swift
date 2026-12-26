@@ -33,7 +33,17 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
 
     private static let version: AsrModelVersion = .v3
 
+    /// Recordings over 15 s are split into pieces. FluidAudio decodes up to four at once by
+    /// default; on an 8 GB Mac some of those recordings stalled for up to 90 s, while shorter,
+    /// single-piece ones never did. One at a time avoids the overlap.
+    private static let config = ASRConfig(parallelChunkConcurrency: 1)
+
     private var manager: AsrManager?
+    private let batchDecode = BoundedBatchDecode()
+    private var warmUpTask: Task<Void, Never>?
+    private var lastDecodeAt: ContinuousClock.Instant?
+    /// After a pause the first decode often took 3 to 5 s, and one soon after it under 1 s.
+    private static let staysWarmFor: Duration = .seconds(20)
     public private(set) var isDownloading = false
     public private(set) var lastDownloadError: String?
 
@@ -46,6 +56,9 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
     public func healthCheck() -> TranscriptionProviderHealth {
         guard SystemInfo.isAppleSilicon else {
             return .unavailable("Parakeet requires Apple Silicon (Neural Engine).")
+        }
+        if batchDecode.isBusy {
+            return .unavailable("Parakeet is still finishing a previous decoder operation.")
         }
         if manager != nil {
             return .available()
@@ -73,7 +86,7 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
         lastDownloadError = nil
         do {
             let models = try await AsrModels.downloadAndLoad(version: Self.version)
-            manager = AsrManager(models: models)
+            manager = AsrManager(config: Self.config, models: models)
         } catch {
             lastDownloadError = error.localizedDescription
             Safety.log("Parakeet model download/load failed: \(error.localizedDescription)", category: .transcription)
@@ -91,6 +104,22 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
 
     public func stopTranscription() {}
 
+    /// Decodes a second of silence while the user is still talking, so the model is back in
+    /// memory by the time they stop.
+    func warmUpIfNeeded() {
+        guard let manager, warmUpTask == nil, !batchDecode.isBusy else { return }
+        if let lastDecodeAt, lastDecodeAt.duration(to: .now) < Self.staysWarmFor { return }
+        warmUpTask = Task { [weak self] in
+            let started = ContinuousClock.now
+            if var state = try? TdtDecoderState(decoderLayers: await manager.decoderLayerCount) {
+                _ = try? await manager.transcribe([Float](repeating: 0, count: 16_000), decoderState: &state)
+            }
+            Safety.log("Parakeet warm-up took \(started.duration(to: .now))", category: .transcription)
+            self?.lastDecodeAt = .now
+            self?.warmUpTask = nil
+        }
+    }
+
     /// Batch transcription entry point — takes 16kHz mono float samples (the same format
     /// Whisper already consumes via `AudioResampler.resampleToWhisper`).
     ///
@@ -104,8 +133,17 @@ public final class ParakeetTranscriptionProvider: TranscriptionProvider {
         guard let manager else {
             throw TranscriptionProviderError.unavailable(healthCheck().reason ?? "Parakeet is unavailable.")
         }
-        var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
-        let result = try await manager.transcribe(samples, decoderState: &state)
-        return result.text
+        let timeout = BoundedBatchDecode.timeoutNanoseconds(sampleCount: samples.count)
+        Safety.log("Dictation provider=parakeet stage=started", category: .transcription)
+        let warmUp = warmUpTask
+        let text = try await batchDecode.run(timeoutNanoseconds: timeout) {
+            await warmUp?.value
+            var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
+            let result = try await manager.transcribe(samples, decoderState: &state)
+            return result.text
+        }
+        lastDecodeAt = .now
+        Safety.log("Dictation provider=parakeet stage=returned", category: .transcription)
+        return text
     }
 }

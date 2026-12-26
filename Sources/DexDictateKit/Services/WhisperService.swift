@@ -309,7 +309,7 @@ public class WhisperService: ObservableObject {
         transcriptionTask = Task {
             let result: String
             do {
-                let segments = try await whisper.transcribe(audioFrames: audioFrames)
+                let segments = try await whisper.transcribeWhenFree(audioFrames: audioFrames)
                 result = segments.map { $0.text }.joined(separator: " ")
                 let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
                 Safety.log("Whisper transcribe completed in \(elapsedMs)ms", category: .transcription)
