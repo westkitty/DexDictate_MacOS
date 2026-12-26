@@ -10,6 +10,9 @@ public struct ScreenText: Equatable, Sendable {
     /// Height of one line, for choosing a matching font size.
     public var lineHeight: CGFloat
 
+    /// Whether it takes up more than one line.
+    public var isWrapped: Bool { box.height > lineHeight * 1.8 }
+
     public init(text: String, box: CGRect, lineHeight: CGFloat) {
         self.text = text
         self.box = box
@@ -19,18 +22,20 @@ public struct ScreenText: Equatable, Sendable {
     /// Joins the lines of a wrapped message so it is translated as a whole. A line only continues
     /// the one above if it starts at the same edge, is one line further down, and the line above
     /// fills most of its column without ending a sentence. That keeps the next sender's name,
-    /// which can sit just as close, out of the message.
+    /// which can sit just as close, out of the message. Web pages leave more room between lines, so
+    /// a line that starts in lower case may be further down.
     static func messages(from lines: [ScreenText]) -> [ScreenText] {
         var messages: [(message: ScreenText, lastLine: CGRect)] = []
         for line in lines.sorted(by: { $0.box.minY < $1.box.minY }) {
             let column = lines.filter { abs($0.box.minX - line.box.minX) < line.lineHeight * 0.5 }
             let widest = column.map(\.box.width).max() ?? 0
+            let spacing = line.text.first(where: \.isLetter)?.isLowercase == true ? 2 : 1.25
             let above = messages.lastIndex { candidate in
                 // A line such as "casa." has a much lower box than one with tall letters.
                 let last = candidate.lastLine, height = candidate.message.lineHeight
                 return abs(last.minX - line.box.minX) < height * 0.5
                     && (height * 0.4...height * 1.3).contains(line.lineHeight)
-                    && (height * 0.6...height * 1.25).contains(line.box.maxY - last.maxY)
+                    && (height * 0.6...height * spacing).contains(line.box.maxY - last.maxY)
                     && last.width > max(height * 10, widest * 0.8)
                     && !".!?…".contains(candidate.message.text.last ?? " ")
             }
@@ -64,6 +69,8 @@ public enum ScreenTextReader {
         var errorDescription: String? { "Apple's text reader didn't start. Quit and reopen DexDictate, then try again." }
     }
 
+    private static let maximumPixelWidth: CGFloat = 3840
+
     /// `size` is the window's size in points; the picture may have more pixels than that.
     /// `isBackup` uses Apple's faster reader. It makes more mistakes and knows fewer languages, but
     /// works while the accurate one is stuck.
@@ -78,7 +85,9 @@ public enum ScreenTextReader {
             // Reading Greek, say, with a reader that doesn't know it gives nonsense.
             if isBackup, recognitionLanguages(for: languages, supported: supported).count < 2 { throw NotReady() }
             request.recognitionLanguages = recognitionLanguages(for: languages, supported: supported)
-            try VNImageRequestHandler(cgImage: image).perform([request])
+            // Small text is misread less when enlarged, the simple reader's most of all.
+            let picture = enlarged(image, toWidth: min(size.width * (isBackup ? 3 : 2), maximumPixelWidth))
+            try VNImageRequestHandler(cgImage: picture).perform([request])
             let lines = (request.results ?? []).compactMap { observation -> ScreenText? in
                 guard let best = observation.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
                 let box = observation.boundingBox
@@ -90,6 +99,19 @@ public enum ScreenTextReader {
             }
             return ScreenText.messages(from: lines)
         }.value
+    }
+
+    /// `image` itself if it is already that wide.
+    static func enlarged(_ image: CGImage, toWidth width: CGFloat) -> CGImage {
+        let scale = width / CGFloat(image.width)
+        guard scale > 1, let context = CGContext(
+            data: nil, width: Int(width), height: Int(CGFloat(image.height) * scale), bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return image }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        return context.makeImage() ?? image
     }
 
     /// Vision wants "es-ES" where Settings stores "es". English is read too, so it isn't

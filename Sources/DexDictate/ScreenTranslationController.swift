@@ -78,7 +78,7 @@ final class ScreenTranslationController {
             while !Task.isCancelled {
                 if let place = PickedWindow.place(of: id), place.isOnScreen {
                     let image = try await SCScreenshotManager.captureImage(
-                        contentFilter: filter, configuration: configuration(for: place.frame.size)
+                        contentFilter: filter, configuration: configuration(for: place.frame.size, scale: CGFloat(filter.pointPixelScale))
                     )
                     guard !Task.isCancelled else { return }
                     let state = TranscriptionEngine.shared.state
@@ -95,11 +95,14 @@ final class ScreenTranslationController {
         }
     }
 
-    private func configuration(for size: CGSize) -> SCStreamConfiguration {
-        let scale = min(2, Self.maximumPixelWidth / max(size.width, 1))
+    private func configuration(for size: CGSize, scale: CGFloat) -> SCStreamConfiguration {
+        let scale = min(scale, Self.maximumPixelWidth / max(size.width, 1))
         let configuration = SCStreamConfiguration()
         configuration.width = max(1, Int(size.width * scale))
         configuration.height = max(1, Int(size.height * scale))
+        // The window can move to a display with another scale. Without this it may then fill only part
+        // of the picture, and every label lands at the wrong size and position.
+        configuration.scalesToFit = true
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
         return configuration
@@ -223,13 +226,13 @@ struct ScreenLabelsView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
             ForEach(labels) { label in
-                let box = Self.frame(for: label, in: size)
+                let box = Self.frame(for: label, among: labels, in: size)
                 Text(label.english)
-                    .font(.system(size: max(9, label.source.lineHeight * 0.75), weight: .medium))
+                    .font(.system(size: max(9, label.source.lineHeight), weight: .medium))
                     .minimumScaleFactor(0.5)
                     .foregroundStyle(Color(red: 0.78, green: 0, blue: 0.08))
                     .padding(.horizontal, 3)
-                    .frame(width: box.width, height: box.height, alignment: .leading)
+                    .frame(width: box.width, height: box.height, alignment: label.source.isWrapped ? .topLeading : .leading)
                     // Solid, so the original can't show through and red stays readable on any colour.
                     .background(Color(red: 1, green: 0.94, blue: 0.94), in: RoundedRectangle(cornerRadius: 4))
                     .offset(x: box.minX, y: box.minY)
@@ -238,9 +241,18 @@ struct ScreenLabelsView: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
-    /// English is often a little longer than the original, so labels may grow to the right.
-    static func frame(for label: ScreenTranslator.Label, in size: CGSize) -> CGRect {
-        let box = label.source.box.insetBy(dx: -3, dy: -2)
-        return CGRect(x: box.minX, y: box.minY, width: min(box.width * 1.25, size.width - box.minX), height: box.height)
+    /// English is often a little longer than the original, so a single line may grow to the right,
+    /// up to the next label. A paragraph has room to wrap, so it stays inside its own column.
+    static func frame(
+        for label: ScreenTranslator.Label, among labels: [ScreenTranslator.Label], in size: CGSize
+    ) -> CGRect {
+        let source = label.source
+        let box = source.box.insetBy(dx: -3, dy: -2)
+        guard !source.isWrapped else { return box }
+        let next = labels.map(\.source.box)
+            .filter { $0.minX >= source.box.maxX && $0.minY < box.maxY && $0.maxY > box.minY }
+            .map { $0.minX - 3 }.min() ?? size.width
+        let width = min(box.width * 1.25, min(next, size.width) - box.minX)
+        return CGRect(x: box.minX, y: box.minY, width: max(width, source.box.width), height: box.height)
     }
 }

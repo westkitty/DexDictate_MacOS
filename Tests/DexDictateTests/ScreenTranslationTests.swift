@@ -35,6 +35,34 @@ final class ScreenTextTests: XCTestCase {
         XCTAssertEqual(messages.map(\.text), ["Estuve trabajando todo el día y ahora estoy en casa."])
     }
 
+    /// Sizes measured from a web page, where lines sit much further apart than in a chat.
+    func testAWebParagraphIsJoinedButLinksAreNot() {
+        let messages = ScreenText.messages(from: [
+            line("El café es una bebida que se obtiene mediante el", x: 264, y: 62, width: 348, height: 15),
+            line("paso de agua caliente a través de los granos", x: 265, y: 89, width: 316, height: 15),
+            line("(cafeto); es altamente estimulante", x: 264, y: 115, width: 250, height: 15),
+            line("Cultivo y producción del café", x: 60, y: 62, width: 180, height: 14),
+            line("Variedades del café", x: 60, y: 90, width: 121, height: 14)
+        ])
+        XCTAssertEqual(messages.map(\.text), [
+            "El café es una bebida que se obtiene mediante el paso de agua caliente a través de los granos "
+                + "(cafeto); es altamente estimulante",
+            "Cultivo y producción del café", "Variedades del café"
+        ])
+        XCTAssertEqual(messages.map(\.isWrapped), [true, false, false])
+    }
+
+    func testSmallPicturesAreEnlargedForReading() throws {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 100, height: 50, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try XCTUnwrap(context.makeImage())
+        let larger = ScreenTextReader.enlarged(image, toWidth: 300)
+        XCTAssertEqual([larger.width, larger.height], [300, 150])
+        XCTAssertEqual(ScreenTextReader.enlarged(image, toWidth: 80).width, 100)
+    }
+
     func testOnlyForeignTextIsTranslated() {
         func language(_ text: String) -> String? { ScreenText.foreignLanguage(of: text, among: ["es"]) }
         XCTAssertEqual(language("Hola, ¿cómo estás hoy?"), "es")
